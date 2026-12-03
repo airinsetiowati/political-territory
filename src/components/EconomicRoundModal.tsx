@@ -138,7 +138,7 @@ export const EconomicRoundModal: React.FC = () => {
             </div>
             <div className="min-w-0">
               <span className="text-[11px] font-bold uppercase tracking-widest text-amber-700 bg-amber-50 px-2.5 py-0.5 rounded-full inline-block">
-                💰 Pembagian Pendapatan Selesai
+                💰 PEMBAGIAN PENDAPATAN SELESAI
               </span>
               <h2
                 id="income-summary-title"
@@ -160,7 +160,7 @@ export const EconomicRoundModal: React.FC = () => {
                 dist.playerColor === 'red' ? 'bg-player-red' :
                 dist.playerColor === 'blue' ? 'bg-player-blue' :
                 dist.playerColor === 'green' ? 'bg-player-green' : 'bg-player-yellow';
-              const displayPlayerName = dist.playerName.replace(/^Player\s+(\d+)$/i, 'Pemain $1');
+              const displayPlayerName = dist.playerName.trim().replace(/^Player(?=\s|$)/i, 'Pemain');
 
               return (
                 <div
