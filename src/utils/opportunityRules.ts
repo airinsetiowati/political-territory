@@ -12,7 +12,7 @@ export const STRATEGIC_INVESTMENT_CARD_CODES = new Set([
 ]);
 
 export const STRATEGIC_INVESTMENT_TERRITORY_ERROR =
-  'Anda harus memiliki minimal 1 wilayah yang telah di-claim untuk menggunakan kartu Opportunity ini.';
+  'Opportunity Card tidak dapat digunakan. Anda harus memiliki minimal 1 wilayah yang telah di-claim terlebih dahulu.';
 
 /**
  * Normalize an Opportunity card code for rule comparison.
@@ -26,10 +26,13 @@ export function normalizeOpportunityCode(code?: string | null): string {
  * territory of any category owned by the acting player.
  */
 export function requiresAnyClaimedTerritory(
-  card: Pick<OpportunityCard, 'code'> | null | undefined
+  card: (Pick<OpportunityCard, 'code'> & Partial<Pick<OpportunityCard, 'id'>>) | null | undefined
 ): boolean {
   if (!card) return false;
-  return STRATEGIC_INVESTMENT_CARD_CODES.has(normalizeOpportunityCode(card.code));
+  return (
+    STRATEGIC_INVESTMENT_CARD_CODES.has(normalizeOpportunityCode(card.code)) ||
+    STRATEGIC_INVESTMENT_CARD_CODES.has(normalizeOpportunityCode(card.id))
+  );
 }
 
 /**
@@ -48,7 +51,7 @@ export function getPlayerClaimedTerritoryCount(
  * for Strategic Investment Opportunity cards (OPP-01, OPP-04, OPP-07, OPP-08).
  */
 export function validateStrategicInvestmentPrerequisite(
-  card: Pick<OpportunityCard, 'code'> | null | undefined,
+  card: (Pick<OpportunityCard, 'code'> & Partial<Pick<OpportunityCard, 'id'>>) | null | undefined,
   territories: Pick<Territory, 'ownerId'>[],
   playerId: string
 ): { valid: boolean; message?: string } {
