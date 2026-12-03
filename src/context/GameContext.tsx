@@ -224,9 +224,11 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
   // Synchronous refs for async rollDice & race-free checks
   const isRollingRef = useRef(false);
   const isClaimingRef = useRef(false);
+  const isResolvingCrisisRef = useRef(false);
   const playersRef = useRef(players);
   const territoriesRef = useRef(territories);
   const policyCardsRef = useRef(policyCards);
+  const crisisCardsRef = useRef(crisisCards);
   const settingsRef = useRef(settings);
   const diceStateRef = useRef(diceState);
   const logsRef = useRef(logs);
@@ -234,6 +236,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
   playersRef.current = players;
   territoriesRef.current = territories;
   policyCardsRef.current = policyCards;
+  crisisCardsRef.current = crisisCards;
   settingsRef.current = settings;
   diceStateRef.current = diceState;
   logsRef.current = logs;
@@ -263,7 +266,10 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
         policyCardsRef.current = payload.policyCards;
         setPolicyCardsState(payload.policyCards);
       }
-      if (payload.crisisCards) setCrisisCardsState(payload.crisisCards);
+      if (payload.crisisCards) {
+        crisisCardsRef.current = payload.crisisCards;
+        setCrisisCardsState(payload.crisisCards);
+      }
       if (payload.missionCards) setMissionCardsState(payload.missionCards);
       if (payload.opportunityCards) setOpportunityCardsState(payload.opportunityCards);
       if (payload.logs) {
@@ -373,7 +379,10 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
         } else if (e.key === 'pt_policy_cards') {
           policyCardsRef.current = parsed;
           setPolicyCardsState(parsed);
-        } else if (e.key === 'pt_crisis_cards') setCrisisCardsState(parsed);
+        } else if (e.key === 'pt_crisis_cards') {
+          crisisCardsRef.current = parsed;
+          setCrisisCardsState(parsed);
+        }
         else if (e.key === 'pt_mission_cards') setMissionCardsState(parsed);
         else if (e.key === 'pt_opp_cards') setOpportunityCardsState(parsed);
         else if (e.key === 'pt_logs') {
@@ -440,7 +449,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
       players: JSON.parse(JSON.stringify(playersRef.current)),
       territories: JSON.parse(JSON.stringify(territoriesRef.current)),
       policyCards: JSON.parse(JSON.stringify(policyCardsRef.current)),
-      crisisCards: JSON.parse(JSON.stringify(crisisCards)),
+      crisisCards: JSON.parse(JSON.stringify(crisisCardsRef.current)),
       missionCards: JSON.parse(JSON.stringify(missionCards)),
       opportunityCards: JSON.parse(JSON.stringify(opportunityCards)),
       logs: JSON.parse(JSON.stringify(logsRef.current)),
@@ -456,6 +465,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
     playersRef.current = previous.players;
     territoriesRef.current = previous.territories;
     policyCardsRef.current = previous.policyCards;
+    crisisCardsRef.current = previous.crisisCards;
     logsRef.current = previous.logs;
     settingsRef.current = previous.settings;
     if (previous.diceState) diceStateRef.current = previous.diceState;
@@ -846,6 +856,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
       selectedOption: undefined,
       usedAtRound: undefined,
     }));
+    crisisCardsRef.current = resetCrises;
     setCrisisCardsState(resetCrises);
 
     // 4. Reset mission cards
@@ -1084,6 +1095,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setPlayersState(resetPlayers);
     setTerritoriesState(resetTerritories);
     setPolicyCardsState(resetPolicies);
+    crisisCardsRef.current = resetCrises;
     setCrisisCardsState(resetCrises);
     setMissionCardsState(resetMissions);
     setOpportunityCardsState(resetOpps);
@@ -1107,6 +1119,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
     playersRef.current = resetPlayers;
     territoriesRef.current = resetTerritories;
     policyCardsRef.current = resetPolicies;
+    crisisCardsRef.current = resetCrises;
     logsRef.current = [];
     settingsRef.current = resetSettings;
     diceStateRef.current = DEFAULT_DICE_STATE;
@@ -1772,108 +1785,118 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   // Crisis Resolution
   const resolveCrisis = (crisisId: string, playerId: string, optionId: 'A' | 'B' | 'C' | 'DECLINE'): { success: boolean; message: string } => {
-    const latestPlayers = getLocalState<Player[]>('pt_players', playersRef.current) || playersRef.current;
-    const latestCrisisCards = getLocalState<CrisisCard[]>('pt_crisis_cards', crisisCards) || crisisCards;
-    const latestSettings = getLocalState<GameSettings>('pt_settings', settingsRef.current) || settingsRef.current;
-    const latestLogs = logsRef.current;
-
-    const crisis = latestCrisisCards.find(c => c.id === crisisId);
-    if (!crisis) return { success: false, message: 'Crisis card not found.' };
-    const player = latestPlayers.find(p => p.id === playerId);
-    if (!player) return { success: false, message: 'Player not found.' };
-
-    if (crisis.isUsed && !crisis.isReusable) {
-      return { success: false, message: `Crisis card ${crisis.code} has already been used!` };
+    if (isResolvingCrisisRef.current) {
+      return { success: false, message: 'Proses resolusi Crisis sedang berlangsung.' };
     }
 
-    let costGB = 0;
-    let rewardGB = 0;
-    let pointChange = 0;
-    let choiceText = '';
+    isResolvingCrisisRef.current = true;
+    try {
+      const latestPlayers = getLocalState<Player[]>('pt_players', playersRef.current) || playersRef.current;
+      const latestCrisisCards = getLocalState<CrisisCard[]>('pt_crisis_cards', crisisCardsRef.current) || crisisCardsRef.current;
+      const latestSettings = getLocalState<GameSettings>('pt_settings', settingsRef.current) || settingsRef.current;
+      const latestLogs = logsRef.current;
 
-    if (optionId === 'DECLINE') {
-      costGB = crisis.declineOption.costGB || 0;
-      rewardGB = crisis.declineOption.rewardGB || 0;
-      pointChange = crisis.declineOption.pointChange || 0;
-      choiceText = `DECLINE ALL: ${crisis.declineOption.text}`;
-    } else {
-      const opt = crisis.options.find(o => o.id === optionId);
-      if (!opt) return { success: false, message: 'Invalid option selected.' };
-      costGB = opt.costGB || 0;
-      rewardGB = opt.rewardGB || 0;
-      pointChange = opt.pointChange || 0;
-      choiceText = `Option ${optionId}: ${opt.text}`;
-    }
+      const crisis = latestCrisisCards.find(c => c.id === crisisId);
+      if (!crisis) return { success: false, message: 'Crisis card not found.' };
+      const player = latestPlayers.find(p => p.id === playerId);
+      if (!player) return { success: false, message: 'Player not found.' };
 
-    const netGB = rewardGB - costGB;
-    // Check if player has enough GB to pay
-    if (costGB > 0 && player.budget < costGB) {
-      return {
-        success: false,
-        message: `Insufficient Government Budget! ${player.name} needs ${costGB} GB, but only has ${player.budget} GB.`
+      if (crisis.isUsed && !crisis.isReusable) {
+        return { success: false, message: `Crisis card ${crisis.code} has already been used!` };
+      }
+
+      let costGB = 0;
+      let rewardGB = 0;
+      let pointChange = 0;
+      let choiceText = '';
+
+      if (optionId === 'DECLINE') {
+        costGB = Number(crisis.declineOption.costGB) || 0;
+        rewardGB = Number(crisis.declineOption.rewardGB) || 0;
+        pointChange = Number(crisis.declineOption.pointChange) || 0;
+        choiceText = `DECLINE ALL: ${crisis.declineOption.text}`;
+      } else {
+        const opt = crisis.options.find(o => o.id === optionId);
+        if (!opt) return { success: false, message: 'Invalid option selected.' };
+        costGB = Number(opt.costGB) || 0;
+        rewardGB = Number(opt.rewardGB) || 0;
+        pointChange = Number(opt.pointChange) || 0;
+        choiceText = `Option ${optionId}: ${opt.text}`;
+      }
+
+      const netGB = rewardGB - costGB;
+      // Check if player has enough GB to pay
+      if (costGB > 0 && player.budget < costGB) {
+        return {
+          success: false,
+          message: `Insufficient Government Budget! ${player.name} needs ${costGB} GB, but only has ${player.budget} GB.`
+        };
+      }
+
+      takeSnapshot();
+      soundEffects.playCrisisAlert();
+
+      // Apply effects strictly by Player ID using the shared player.victoryPoints ledger.
+      const updatedPlayers = latestPlayers.map(p => {
+        if (p.id === playerId) {
+          return {
+            ...p,
+            budget: Math.max(0, (Number(p.budget) || 0) + netGB),
+            victoryPoints: (Number(p.victoryPoints) || 0) + pointChange,
+          };
+        }
+        return p;
+      });
+
+      const updatedCrisisCards = latestCrisisCards.map(c => {
+        if (c.id === crisisId) {
+          return {
+            ...c,
+            isUsed: true,
+            usedByPlayerId: playerId,
+            selectedOption: optionId,
+            usedAtRound: latestSettings.currentRound,
+          };
+        }
+        return c;
+      });
+
+      const crisisLog: GameLog = {
+        id: `log-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
+        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
+        round: latestSettings.currentRound,
+        type: 'crisis',
+        description: `${player.name} resolved ${crisis.title} (${crisis.code}) selecting ${choiceText}. GB: ${netGB >= 0 ? '+' : ''}${netGB}, VP: ${pointChange >= 0 ? '+' : ''}${pointChange}.`,
+        playerId,
+        playerName: player.name,
+        playerColor: player.color,
+        gbChange: netGB,
+        pointChange,
+        cardCode: crisis.code,
       };
+      const updatedLogs = [crisisLog, ...latestLogs];
+
+      playersRef.current = updatedPlayers;
+      crisisCardsRef.current = updatedCrisisCards;
+      logsRef.current = updatedLogs;
+      setPlayersState(updatedPlayers);
+      setCrisisCardsState(updatedCrisisCards);
+      setLogsState(updatedLogs);
+      saveLocalState('pt_players', updatedPlayers);
+      saveLocalState('pt_crisis_cards', updatedCrisisCards);
+      saveLocalState('pt_logs', updatedLogs);
+      broadcastGameEvent({
+        type: 'STATE_SYNC',
+        payload: { players: updatedPlayers, crisisCards: updatedCrisisCards, logs: updatedLogs }
+      });
+
+      return {
+        success: true,
+        message: `Crisis "${crisis.title}" resolved! Applied: GB ${netGB >= 0 ? '+' : ''}${netGB}, VP ${pointChange >= 0 ? '+' : ''}${pointChange}.`
+      };
+    } finally {
+      isResolvingCrisisRef.current = false;
     }
-
-    takeSnapshot();
-    soundEffects.playCrisisAlert();
-
-    // Apply effects strictly by Player ID.
-    const updatedPlayers = latestPlayers.map(p => {
-      if (p.id === playerId) {
-        return {
-          ...p,
-          budget: Math.max(0, p.budget + netGB),
-          victoryPoints: p.victoryPoints + pointChange,
-        };
-      }
-      return p;
-    });
-
-    const updatedCrisisCards = latestCrisisCards.map(c => {
-      if (c.id === crisisId) {
-        return {
-          ...c,
-          isUsed: true,
-          usedByPlayerId: playerId,
-          selectedOption: optionId,
-          usedAtRound: latestSettings.currentRound,
-        };
-      }
-      return c;
-    });
-
-    const crisisLog: GameLog = {
-      id: `log-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
-      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
-      round: latestSettings.currentRound,
-      type: 'crisis',
-      description: `${player.name} resolved ${crisis.title} (${crisis.code}) selecting ${choiceText}. GB: ${netGB >= 0 ? '+' : ''}${netGB}, VP: ${pointChange >= 0 ? '+' : ''}${pointChange}.`,
-      playerId,
-      playerName: player.name,
-      playerColor: player.color,
-      gbChange: netGB,
-      pointChange,
-      cardCode: crisis.code,
-    };
-    const updatedLogs = [crisisLog, ...latestLogs];
-
-    playersRef.current = updatedPlayers;
-    logsRef.current = updatedLogs;
-    setPlayersState(updatedPlayers);
-    setCrisisCardsState(updatedCrisisCards);
-    setLogsState(updatedLogs);
-    saveLocalState('pt_players', updatedPlayers);
-    saveLocalState('pt_crisis_cards', updatedCrisisCards);
-    saveLocalState('pt_logs', updatedLogs);
-    broadcastGameEvent({
-      type: 'STATE_SYNC',
-      payload: { players: updatedPlayers, crisisCards: updatedCrisisCards, logs: updatedLogs }
-    });
-
-    return {
-      success: true,
-      message: `Crisis "${crisis.title}" resolved! Applied: GB ${netGB >= 0 ? '+' : ''}${netGB}, VP ${pointChange >= 0 ? '+' : ''}${pointChange}.`
-    };
   };
 
   // Mission Activation & Completion
@@ -2284,7 +2307,11 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const updateCrisisCard = (id: string, updates: Partial<CrisisCard>) => {
     takeSnapshot();
-    setCrisisCardsState(prev => prev.map(c => c.id === id ? { ...c, ...updates } : c));
+    const updated = crisisCardsRef.current.map(c => c.id === id ? { ...c, ...updates } : c);
+    crisisCardsRef.current = updated;
+    setCrisisCardsState(updated);
+    saveLocalState('pt_crisis_cards', updated);
+    broadcastGameEvent({ type: 'STATE_SYNC', payload: { crisisCards: updated } });
   };
 
   const updateMissionCard = (id: string, updates: Partial<MissionCard>) => {
@@ -2302,7 +2329,11 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (deckType === 'policy') {
       setPolicyCardsState(prev => prev.map(c => ({ ...c, isUsed: false, usedByPlayerId: undefined, usedAtRound: undefined })));
     } else if (deckType === 'crisis') {
-      setCrisisCardsState(prev => prev.map(c => ({ ...c, isUsed: false, usedByPlayerId: undefined, selectedOption: undefined, usedAtRound: undefined })));
+      const updated = crisisCardsRef.current.map(c => ({ ...c, isUsed: false, usedByPlayerId: undefined, selectedOption: undefined, usedAtRound: undefined }));
+      crisisCardsRef.current = updated;
+      setCrisisCardsState(updated);
+      saveLocalState('pt_crisis_cards', updated);
+      broadcastGameEvent({ type: 'STATE_SYNC', payload: { crisisCards: updated } });
     } else if (deckType === 'mission') {
       setMissionCardsState(prev => prev.map(c => ({ ...c, status: 'available', assignedPlayerId: undefined, isUsed: false })));
     } else if (deckType === 'opportunity') {
@@ -2753,7 +2784,10 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (data.players) setPlayersState(data.players);
       if (data.territories) setTerritoriesState(data.territories);
       if (data.policyCards) setPolicyCardsState(data.policyCards);
-      if (data.crisisCards) setCrisisCardsState(data.crisisCards);
+      if (data.crisisCards) {
+        crisisCardsRef.current = data.crisisCards;
+        setCrisisCardsState(data.crisisCards);
+      }
       if (data.missionCards) setMissionCardsState(data.missionCards);
       if (data.opportunityCards) setOpportunityCardsState(data.opportunityCards);
       if (data.logs) setLogsState(data.logs);

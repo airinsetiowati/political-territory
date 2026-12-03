@@ -43,6 +43,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     opportunityCards,
     crisisCards,
     policyCards,
+    calculatePlayerVictoryPoints,
     openModal 
   } = useGame();
 
@@ -277,7 +278,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   </div>
                   <div className="flex items-center justify-between text-[10px] font-mono font-bold mt-1.5 pt-1 border-t border-black/5">
                     <span className="text-[#253451]">{p.budget} <span className="font-sans font-normal text-[9px] text-[#253451]/60">GB</span></span>
-                    <span className="text-[#253451]">{p.victoryPoints} <span className="font-sans font-normal text-[9px] text-[#253451]/60">VP</span></span>
+                    <span className="text-[#253451]">{calculatePlayerVictoryPoints(p).totalVP} <span className="font-sans font-normal text-[9px] text-[#253451]/60">VP</span></span>
                   </div>
                 </div>
               );

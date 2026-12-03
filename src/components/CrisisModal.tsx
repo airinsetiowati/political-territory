@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { 
   X, 
   ShieldAlert, 
@@ -16,37 +16,64 @@ export const CrisisModal: React.FC = () => {
     activeModalData, 
     closeModal, 
     players, 
+    crisisCards,
+    activePlayer,
     resolveCrisis 
   } = useGame();
 
   const [selectedOption, setSelectedOption] = useState<'A' | 'B' | 'C' | 'DECLINE' | null>(null);
-  const [selectedPlayerId, setSelectedPlayerId] = useState(activeModalData?.playerId || players[0]?.id || '');
+  const [selectedPlayerId, setSelectedPlayerId] = useState(activeModalData?.playerId || activePlayer?.id || players[0]?.id || '');
   const [statusMessage, setStatusMessage] = useState<{ type: 'error' | 'success'; text: string } | null>(null);
+  const autoCloseTimerRef = useRef<number | null>(null);
 
   // Modals stay mounted between opens, so re-sync the target player every time
   // a new crisis card is opened. This prevents effects from hitting Player 1.
   useEffect(() => {
+    if (autoCloseTimerRef.current !== null) {
+      window.clearTimeout(autoCloseTimerRef.current);
+      autoCloseTimerRef.current = null;
+    }
     if (activeModal === 'CRISIS_DETAIL') {
-      setSelectedPlayerId(activeModalData?.playerId || players[0]?.id || '');
+      setSelectedPlayerId(activeModalData?.playerId || activePlayer?.id || players[0]?.id || '');
       setSelectedOption(null);
       setStatusMessage(null);
     }
-  }, [activeModal, activeModalData?.playerId, activeModalData?.card?.id]);
+    return () => {
+      if (autoCloseTimerRef.current !== null) {
+        window.clearTimeout(autoCloseTimerRef.current);
+        autoCloseTimerRef.current = null;
+      }
+    };
+  }, [activeModal, activeModalData?.playerId, activeModalData?.card?.id, activePlayer?.id]);
 
-  if (activeModal !== 'CRISIS_DETAIL' || !activeModalData?.card) return null;
+  const modalCard: CrisisCard | null = activeModal === 'CRISIS_DETAIL' ? activeModalData?.card : null;
+  const card: CrisisCard | null = modalCard
+    ? (crisisCards.find(c => c.id === modalCard.id || c.code === modalCard.code) || modalCard)
+    : null;
 
-  const card: CrisisCard = activeModalData.card;
-  const player = players.find(p => p.id === selectedPlayerId);
+  if (activeModal !== 'CRISIS_DETAIL' || !card) return null;
+
+  const player = players.find(p => p.id === selectedPlayerId) || activePlayer || players[0];
+  const effectivePlayerId = player?.id || selectedPlayerId;
+  const isCardUsed = Boolean(card.isUsed && !card.isReusable);
 
   const handleResolve = () => {
     if (!selectedOption) {
       setStatusMessage({ type: 'error', text: 'Silakan pilih salah satu opsi respons atau pilih tolak (decline).' });
       return;
     }
-    const res = resolveCrisis(card.id, selectedPlayerId, selectedOption);
+    if (!effectivePlayerId) {
+      setStatusMessage({ type: 'error', text: 'Pemain target tidak ditemukan.' });
+      return;
+    }
+    const res = resolveCrisis(card.id, effectivePlayerId, selectedOption);
     if (res.success) {
       setStatusMessage({ type: 'success', text: res.message });
-      setTimeout(() => {
+      if (autoCloseTimerRef.current !== null) {
+        window.clearTimeout(autoCloseTimerRef.current);
+      }
+      autoCloseTimerRef.current = window.setTimeout(() => {
+        autoCloseTimerRef.current = null;
         closeModal();
       }, 1500);
     } else {
@@ -117,9 +144,12 @@ export const CrisisModal: React.FC = () => {
                   <button
                     key={p.id}
                     type="button"
-                    onClick={() => setSelectedPlayerId(p.id)}
+                    onClick={() => {
+                      setSelectedPlayerId(p.id);
+                      setStatusMessage(null);
+                    }}
                     className={`p-2.5 rounded-xl border text-xs font-bold flex items-center justify-between transition ${
-                      selectedPlayerId === p.id
+                      effectivePlayerId === p.id
                         ? 'bg-[#253451] text-white border-[#253451] shadow-xs'
                         : 'bg-[#F8F5EC] border-[#EAE9E3] text-[#253451] hover:bg-[#EAE9E3]'
                     }`}
@@ -150,7 +180,10 @@ export const CrisisModal: React.FC = () => {
             <button
               key={opt.id}
               type="button"
-              onClick={() => setSelectedOption(opt.id)}
+              onClick={() => {
+                setSelectedOption(opt.id);
+                setStatusMessage(null);
+              }}
               className={`w-full text-left p-4 rounded-2xl border-2 transition flex items-center justify-between gap-4 ${
                 selectedOption === opt.id
                   ? 'bg-amber-50/60 border-[#F4CE70] shadow-soft-sm'
@@ -177,6 +210,11 @@ export const CrisisModal: React.FC = () => {
                     -{opt.costGB} GB
                   </span>
                 )}
+                {opt.rewardGB > 0 && (
+                  <span className="text-[#73B77A] bg-emerald-50 px-2.5 py-1 rounded-xl border border-emerald-200">
+                    +{opt.rewardGB} GB
+                  </span>
+                )}
                 {opt.pointChange !== 0 && (
                   <span className={`px-2.5 py-1 rounded-xl border ${
                     opt.pointChange > 0 
@@ -193,7 +231,10 @@ export const CrisisModal: React.FC = () => {
           {/* Option 4: Decline All Options */}
           <button
             type="button"
-            onClick={() => setSelectedOption('DECLINE')}
+            onClick={() => {
+              setSelectedOption('DECLINE');
+              setStatusMessage(null);
+            }}
             className={`w-full text-left p-4 rounded-2xl border-2 transition flex items-center justify-between gap-4 ${
               selectedOption === 'DECLINE'
                 ? 'bg-red-50/70 border-red-400 shadow-soft-sm'
@@ -244,11 +285,11 @@ export const CrisisModal: React.FC = () => {
         <button
           type="button"
           onClick={handleResolve}
-          disabled={!selectedOption || (card.isUsed && !card.isReusable)}
+          disabled={!selectedOption || isCardUsed || statusMessage?.type === 'success'}
           className="w-full py-3.5 rounded-2xl bg-[#EF4444] hover:bg-red-600 text-white font-extrabold text-sm uppercase tracking-wider shadow-soft-sm transition flex items-center justify-center gap-2 disabled:opacity-40 game-press"
         >
           <CheckCircle className="w-4 h-4 stroke-[2.5]" />
-          <span>Konfirmasi Solusi & Terapkan Konsekuensi</span>
+          <span>{isCardUsed ? 'Kartu Crisis Sudah Terpakai' : 'Konfirmasi Solusi & Terapkan Konsekuensi'}</span>
         </button>
       </div>
     </div>
