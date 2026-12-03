@@ -39,6 +39,7 @@ import {
   broadcastGameEvent
 } from '../services/storageService';
 import { soundEffects } from '../services/audioService';
+import { validateStrategicInvestmentPrerequisite } from '../utils/opportunityRules';
 
 interface GameContextType {
   // State
@@ -2083,6 +2084,15 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     if (opp.isUsed && !opp.isReusable) {
       return { success: false, message: 'Kartu Opportunity ini sudah digunakan sebelumnya!' };
+    }
+
+    // Strategic Investment cards (OPP-01, OPP-04, OPP-07, OPP-08) require at least 1 claimed territory owned by this player
+    const prerequisiteCheck = validateStrategicInvestmentPrerequisite(opp, latestTerritories, playerId);
+    if (!prerequisiteCheck.valid) {
+      return {
+        success: false,
+        message: prerequisiteCheck.message!
+      };
     }
 
     if (opp.costGB > 0 && player.budget < opp.costGB) {

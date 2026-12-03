@@ -587,7 +587,7 @@ export const EventCardCenter: React.FC<EventCardCenterProps> = ({
           type="button"
           onClick={() =>
             openModal('QUICK_CARD_ENTRY', {
-              playerId: claimTurnPlayer?.id || activePlayer?.id,
+              playerId: activePlayer?.id,
               rollerId: claimTurnPlayer?.id || undefined,
             })
           }
@@ -633,7 +633,7 @@ export const EventCardCenter: React.FC<EventCardCenterProps> = ({
             })}
 
             {activeOpportunities.map(({ player, opp }) => {
-              const fullOpp = opportunityCards.find(o => o.id === opp.id);
+              const fullOpp = opportunityCards.find(o => o.id === opp.id || o.code === opp.code);
               return (
                 <button
                   key={`ecc-opp-${player.id}-${opp.id}`}

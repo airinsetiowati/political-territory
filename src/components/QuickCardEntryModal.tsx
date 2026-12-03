@@ -32,7 +32,7 @@ export const QuickCardEntryModal: React.FC = () => {
   // A saved claim strip can explicitly name its roller; otherwise fall back
   // to the claim associated with the current turn.
   const rollerId = activeModalData?.rollerId || claimTurnPlayer?.id || null;
-  const defaultPlayerId = activeModalData?.playerId || rollerId || activePlayer?.id || players[0]?.id || '';
+  const defaultPlayerId = activeModalData?.playerId || activePlayer?.id || rollerId || players[0]?.id || '';
 
   const [inputCode, setInputCode] = useState('');
   const [selectedPlayerId, setSelectedPlayerId] = useState(defaultPlayerId);
@@ -42,7 +42,7 @@ export const QuickCardEntryModal: React.FC = () => {
 
   useEffect(() => {
     if (activeModal === 'QUICK_CARD_ENTRY') {
-      setSelectedPlayerId(activeModalData?.playerId || rollerId || activePlayer?.id || players[0]?.id || '');
+      setSelectedPlayerId(activeModalData?.playerId || activePlayer?.id || rollerId || players[0]?.id || '');
       const initialCode = typeof activeModalData?.cardCode === 'string' ? activeModalData.cardCode : '';
       setInputCode(initialCode);
       setStatusMessage(null);

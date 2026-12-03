@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { 
   X, 
   TrendingUp, 
@@ -16,6 +16,10 @@ import { OpportunityCard, Territory } from '../types/game';
 import { getCardAsset, EVENT_CARD_BACK } from '../utils/cardAssets';
 import { CategoryLogo } from './CategoryLogo';
 import { CATEGORY_NAMES } from '../utils/categoryAssets';
+import {
+  STRATEGIC_INVESTMENT_TERRITORY_ERROR,
+  validateStrategicInvestmentPrerequisite
+} from '../utils/opportunityRules';
 
 export const OpportunityModal: React.FC = () => {
   const { 
@@ -24,28 +28,45 @@ export const OpportunityModal: React.FC = () => {
     closeModal, 
     players, 
     territories,
+    opportunityCards,
+    activePlayer,
     activateOpportunity 
   } = useGame();
 
-  const [selectedPlayerId, setSelectedPlayerId] = useState(activeModalData?.playerId || players[0]?.id || '');
+  const [selectedPlayerId, setSelectedPlayerId] = useState(activeModalData?.playerId || activePlayer?.id || players[0]?.id || '');
   const [selectedTerritoryId, setSelectedTerritoryId] = useState<string>('');
   const [statusMessage, setStatusMessage] = useState<{ type: 'error' | 'success'; text: string } | null>(null);
+  const autoCloseTimerRef = useRef<number | null>(null);
 
-  const card: OpportunityCard | null = activeModal === 'OPPORTUNITY_DETAIL' ? activeModalData?.card : null;
-  const player = players.find(p => p.id === selectedPlayerId) || players[0];
+  const modalCard = activeModal === 'OPPORTUNITY_DETAIL' ? activeModalData?.card : null;
+  const card: OpportunityCard | null = modalCard
+    ? (opportunityCards.find(o => o.id === modalCard.id || o.code === modalCard.code) || modalCard)
+    : null;
+  const player = players.find(p => p.id === selectedPlayerId) || activePlayer || players[0];
+  const effectivePlayerId = player?.id || selectedPlayerId;
 
-  // Re-sync the beneficiary whenever a new opportunity is opened.
+  // Re-sync the beneficiary whenever a new opportunity is opened, and cancel any pending auto-close timer.
   useEffect(() => {
+    if (autoCloseTimerRef.current !== null) {
+      window.clearTimeout(autoCloseTimerRef.current);
+      autoCloseTimerRef.current = null;
+    }
     if (activeModal === 'OPPORTUNITY_DETAIL') {
-      setSelectedPlayerId(activeModalData?.playerId || players[0]?.id || '');
+      setSelectedPlayerId(activeModalData?.playerId || activePlayer?.id || players[0]?.id || '');
       setSelectedTerritoryId('');
       setStatusMessage(null);
     }
-  }, [activeModal, activeModalData?.playerId, activeModalData?.card?.id]);
+    return () => {
+      if (autoCloseTimerRef.current !== null) {
+        window.clearTimeout(autoCloseTimerRef.current);
+        autoCloseTimerRef.current = null;
+      }
+    };
+  }, [activeModal, activeModalData?.playerId, activeModalData?.card?.id, activePlayer?.id]);
 
   // Matching territories owned by the selected player
   const matchingTerritories: Territory[] = card?.targetCategory
-    ? territories.filter(t => t.ownerId === selectedPlayerId && t.category === card.targetCategory)
+    ? territories.filter(t => t.ownerId === effectivePlayerId && t.category === card.targetCategory)
     : [];
 
   // Update selected territory whenever player or card changes
@@ -61,16 +82,27 @@ export const OpportunityModal: React.FC = () => {
     } else {
       setSelectedTerritoryId('');
     }
-  }, [selectedPlayerId, card?.targetCategory, matchingTerritories.length]);
+  }, [effectivePlayerId, card?.targetCategory, matchingTerritories.length]);
 
   if (activeModal !== 'OPPORTUNITY_DETAIL' || !card) return null;
 
+  const isCardUsed = Boolean(card.isUsed && !card.isReusable);
+  const strategicPrerequisite = validateStrategicInvestmentPrerequisite(card, territories, effectivePlayerId);
+  const hasRequiredClaimedTerritory = strategicPrerequisite.valid;
   const hasSufficientGB = (player?.budget ?? 0) >= card.costGB;
   const hasMatchingTerritory = !card.targetCategory || matchingTerritories.length > 0;
-  const canActivate = !card.isUsed && hasSufficientGB && hasMatchingTerritory && (!card.targetCategory || Boolean(selectedTerritoryId));
+  const canActivate = !isCardUsed && hasRequiredClaimedTerritory && hasSufficientGB && hasMatchingTerritory && (!card.targetCategory || Boolean(selectedTerritoryId));
 
   const handleActivate = () => {
     setStatusMessage(null);
+    if (!hasRequiredClaimedTerritory) {
+      setStatusMessage({
+        type: 'error',
+        text: strategicPrerequisite.message || STRATEGIC_INVESTMENT_TERRITORY_ERROR
+      });
+      return;
+    }
+
     if (card.targetCategory && !selectedTerritoryId) {
       setStatusMessage({ 
         type: 'error', 
@@ -79,10 +111,14 @@ export const OpportunityModal: React.FC = () => {
       return;
     }
 
-    const res = activateOpportunity(card.id, selectedPlayerId, card.targetCategory ? selectedTerritoryId : undefined);
+    const res = activateOpportunity(card.id, effectivePlayerId, card.targetCategory ? selectedTerritoryId : undefined);
     if (res.success) {
       setStatusMessage({ type: 'success', text: res.message });
-      setTimeout(() => {
+      if (autoCloseTimerRef.current !== null) {
+        window.clearTimeout(autoCloseTimerRef.current);
+      }
+      autoCloseTimerRef.current = window.setTimeout(() => {
+        autoCloseTimerRef.current = null;
         closeModal();
       }, 1600);
     } else {
@@ -163,9 +199,12 @@ export const OpportunityModal: React.FC = () => {
                   <button
                     key={p.id}
                     type="button"
-                    onClick={() => setSelectedPlayerId(p.id)}
+                    onClick={() => {
+                      setSelectedPlayerId(p.id);
+                      setStatusMessage(null);
+                    }}
                     className={`p-2 rounded-xl border text-xs font-bold flex items-center justify-between transition ${
-                      selectedPlayerId === p.id
+                      effectivePlayerId === p.id
                         ? 'bg-[#253451] text-white border-[#253451] shadow-xs'
                         : 'bg-[#F8F5EC] border-[#EAE9E3] text-[#253451] hover:bg-[#EAE9E3]'
                     }`}
@@ -318,6 +357,14 @@ export const OpportunityModal: React.FC = () => {
           </div>
         )}
 
+        {/* Claimed Territory Prerequisite Alert (OPP-01, OPP-04, OPP-07, OPP-08) */}
+        {!isCardUsed && !hasRequiredClaimedTerritory && statusMessage?.text !== strategicPrerequisite.message && (
+          <div className="p-3 rounded-2xl mb-4 bg-red-50 border border-red-200 text-xs font-bold text-red-700 flex items-center gap-2">
+            <AlertTriangle className="w-4 h-4 text-red-500 shrink-0" />
+            <span>{strategicPrerequisite.message}</span>
+          </div>
+        )}
+
         {/* GB Insufficiency Alert */}
         {!hasSufficientGB && (
           <div className="p-3 rounded-2xl mb-4 bg-red-50 border border-red-200 text-xs font-bold text-red-700 flex items-center gap-2">
@@ -335,13 +382,15 @@ export const OpportunityModal: React.FC = () => {
         >
           <Sparkles className="w-4 h-4 stroke-[2.5]" />
           <span>
-            {card.isUsed 
+            {isCardUsed 
               ? 'Kartu Sudah Terpakai' 
-              : !hasMatchingTerritory 
-                ? 'Wilayah Kategori Tidak Tersedia'
-                : !hasSufficientGB 
-                  ? 'Saldo GB Tidak Mencukupi'
-                  : 'Konfirmasi & Aktifkan Opportunity'}
+              : !hasRequiredClaimedTerritory
+                ? 'Minimal 1 Wilayah Diperlukan'
+                : !hasMatchingTerritory 
+                  ? 'Wilayah Kategori Tidak Tersedia'
+                  : !hasSufficientGB 
+                    ? 'Saldo GB Tidak Mencukupi'
+                    : 'Konfirmasi & Aktifkan Opportunity'}
           </span>
         </button>
       </div>
