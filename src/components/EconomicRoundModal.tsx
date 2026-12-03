@@ -125,8 +125,8 @@ export const EconomicRoundModal: React.FC = () => {
             type="button"
             onClick={requestClose}
             className="absolute top-3.5 right-3.5 z-10 inline-flex h-10 w-10 items-center justify-center rounded-xl bg-game-cream/90 text-game-navy/60 hover:text-game-navy hover:bg-game-gray active:scale-95 focus:outline-none focus-visible:ring-2 focus-visible:ring-game-navy/30 transition"
-            aria-label="Close income summary"
-            title="Close (Esc)"
+            aria-label="Tutup ringkasan pendapatan"
+            title="Tutup (Esc)"
           >
             <X className="w-5 h-5" />
           </button>
@@ -138,19 +138,19 @@ export const EconomicRoundModal: React.FC = () => {
             </div>
             <div className="min-w-0">
               <span className="text-[11px] font-bold uppercase tracking-widest text-amber-700 bg-amber-50 px-2.5 py-0.5 rounded-full inline-block">
-                💰 Payout Complete
+                💰 Pembagian Pendapatan Selesai
               </span>
               <h2
                 id="income-summary-title"
                 className="text-xl sm:text-2xl font-display font-black text-game-navy tracking-tight mt-0.5"
               >
-                Economic Round #{latestIncomeSummary.round}
+                PUTARAN EKONOMI #{latestIncomeSummary.round}
               </h2>
             </div>
           </div>
 
           <p className="text-xs sm:text-sm text-game-navy/70 mb-4 leading-relaxed shrink-0">
-            Government Budget (GB) has been automatically deposited into every player's treasury based on controlled territories and active opportunity bonuses.
+            Government Budget (GB) telah otomatis ditambahkan ke kas setiap pemain berdasarkan wilayah yang dikuasai dan bonus Opportunity yang sedang aktif.
           </p>
 
           {/* Player Payout Breakdown */}
@@ -160,6 +160,7 @@ export const EconomicRoundModal: React.FC = () => {
                 dist.playerColor === 'red' ? 'bg-player-red' :
                 dist.playerColor === 'blue' ? 'bg-player-blue' :
                 dist.playerColor === 'green' ? 'bg-player-green' : 'bg-player-yellow';
+              const displayPlayerName = dist.playerName.replace(/^Player\s+(\d+)$/i, 'Pemain $1');
 
               return (
                 <div
@@ -169,9 +170,9 @@ export const EconomicRoundModal: React.FC = () => {
                   <div className="flex items-center gap-3 min-w-0">
                     <span className={`w-4 h-4 rounded-full ${playerBg} ring-2 ring-white shadow-sm shrink-0`} />
                     <div className="min-w-0">
-                      <div className="font-display font-bold text-sm text-game-navy truncate">{dist.playerName}</div>
+                      <div className="font-display font-bold text-sm text-game-navy truncate">{displayPlayerName}</div>
                       <div className="text-[11px] text-game-navy/60 font-mono">
-                        Territories: +{dist.baseIncome} GB {dist.opportunityIncome > 0 && `• Bonus: +${dist.opportunityIncome} GB`}
+                        Pendapatan Wilayah: +{dist.baseIncome} GB {dist.opportunityIncome > 0 && `• Bonus: +${dist.opportunityIncome} GB`}
                       </div>
                     </div>
                   </div>
@@ -181,7 +182,7 @@ export const EconomicRoundModal: React.FC = () => {
                       +{dist.totalReceived} GB
                     </span>
                     <div className="text-[11px] text-game-navy/50 font-mono mt-0.5">
-                      Treasury: {dist.newBalance} GB
+                      Saldo Kas: {dist.newBalance} GB
                     </div>
                   </div>
                 </div>
@@ -197,7 +198,7 @@ export const EconomicRoundModal: React.FC = () => {
             className="w-full shrink-0 py-3.5 rounded-2xl bg-game-green hover:bg-[#62a369] text-white font-display font-bold text-sm tracking-wide shadow-md hover:shadow-lg transition flex items-center justify-center gap-2 game-press disabled:opacity-70 disabled:pointer-events-none"
           >
             <CheckCircle className="w-4 h-4 stroke-[2.5]" />
-            <span>Confirm &amp; Resume Match</span>
+            <span>Konfirmasi &amp; Lanjutkan Permainan</span>
           </button>
         </div>
       </div>
