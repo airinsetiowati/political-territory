@@ -5,6 +5,24 @@ import { useGame } from '../context/GameContext';
 // Keep the exit animation short so the dashboard is usable again immediately.
 const CLOSE_ANIMATION_MS = 160;
 
+// Single source of truth for all Economic Round modal copy across desktop and mobile.
+const ECONOMIC_ROUND_COPY = {
+  closeAriaLabel: 'Tutup ringkasan pendapatan',
+  closeTitle: 'Tutup (Esc)',
+  badge: '💰 PEMBAGIAN PENDAPATAN SELESAI',
+  titlePrefix: 'PUTARAN EKONOMI',
+  description:
+    'Government Budget (GB) telah otomatis ditambahkan ke kas setiap pemain berdasarkan wilayah yang dikuasai dan bonus Opportunity yang sedang aktif.',
+  territoriesLabel: 'Pendapatan Wilayah:',
+  opportunityBonusLabel: 'Bonus:',
+  treasuryLabel: 'Saldo Kas:',
+  confirmButton: 'Konfirmasi & Lanjutkan Permainan',
+} as const;
+
+function formatPlayerDisplayName(playerName: string): string {
+  return playerName.trim().replace(/^Player(?=\s|$)/i, 'Pemain');
+}
+
 export const EconomicRoundModal: React.FC = () => {
   const { latestIncomeSummary, closeIncomeSummary } = useGame();
 
@@ -125,8 +143,8 @@ export const EconomicRoundModal: React.FC = () => {
             type="button"
             onClick={requestClose}
             className="absolute top-3.5 right-3.5 z-10 inline-flex h-10 w-10 items-center justify-center rounded-xl bg-game-cream/90 text-game-navy/60 hover:text-game-navy hover:bg-game-gray active:scale-95 focus:outline-none focus-visible:ring-2 focus-visible:ring-game-navy/30 transition"
-            aria-label="Tutup ringkasan pendapatan"
-            title="Tutup (Esc)"
+            aria-label={ECONOMIC_ROUND_COPY.closeAriaLabel}
+            title={ECONOMIC_ROUND_COPY.closeTitle}
           >
             <X className="w-5 h-5" />
           </button>
@@ -138,19 +156,19 @@ export const EconomicRoundModal: React.FC = () => {
             </div>
             <div className="min-w-0">
               <span className="text-[11px] font-bold uppercase tracking-widest text-amber-700 bg-amber-50 px-2.5 py-0.5 rounded-full inline-block">
-                💰 PEMBAGIAN PENDAPATAN SELESAI
+                {ECONOMIC_ROUND_COPY.badge}
               </span>
               <h2
                 id="income-summary-title"
                 className="text-xl sm:text-2xl font-display font-black text-game-navy tracking-tight mt-0.5"
               >
-                PUTARAN EKONOMI #{latestIncomeSummary.round}
+                {ECONOMIC_ROUND_COPY.titlePrefix} #{latestIncomeSummary.round}
               </h2>
             </div>
           </div>
 
           <p className="text-xs sm:text-sm text-game-navy/70 mb-4 leading-relaxed shrink-0">
-            Government Budget (GB) telah otomatis ditambahkan ke kas setiap pemain berdasarkan wilayah yang dikuasai dan bonus Opportunity yang sedang aktif.
+            {ECONOMIC_ROUND_COPY.description}
           </p>
 
           {/* Player Payout Breakdown */}
@@ -160,7 +178,7 @@ export const EconomicRoundModal: React.FC = () => {
                 dist.playerColor === 'red' ? 'bg-player-red' :
                 dist.playerColor === 'blue' ? 'bg-player-blue' :
                 dist.playerColor === 'green' ? 'bg-player-green' : 'bg-player-yellow';
-              const displayPlayerName = dist.playerName.trim().replace(/^Player(?=\s|$)/i, 'Pemain');
+              const displayPlayerName = formatPlayerDisplayName(dist.playerName);
 
               return (
                 <div
@@ -172,7 +190,7 @@ export const EconomicRoundModal: React.FC = () => {
                     <div className="min-w-0">
                       <div className="font-display font-bold text-sm text-game-navy truncate">{displayPlayerName}</div>
                       <div className="text-[11px] text-game-navy/60 font-mono">
-                        Pendapatan Wilayah: +{dist.baseIncome} GB {dist.opportunityIncome > 0 && `• Bonus: +${dist.opportunityIncome} GB`}
+                        {ECONOMIC_ROUND_COPY.territoriesLabel} +{dist.baseIncome} GB {dist.opportunityIncome > 0 && `• ${ECONOMIC_ROUND_COPY.opportunityBonusLabel} +${dist.opportunityIncome} GB`}
                       </div>
                     </div>
                   </div>
@@ -182,7 +200,7 @@ export const EconomicRoundModal: React.FC = () => {
                       +{dist.totalReceived} GB
                     </span>
                     <div className="text-[11px] text-game-navy/50 font-mono mt-0.5">
-                      Saldo Kas: {dist.newBalance} GB
+                      {ECONOMIC_ROUND_COPY.treasuryLabel} {dist.newBalance} GB
                     </div>
                   </div>
                 </div>
@@ -198,7 +216,7 @@ export const EconomicRoundModal: React.FC = () => {
             className="w-full shrink-0 py-3.5 rounded-2xl bg-game-green hover:bg-[#62a369] text-white font-display font-bold text-sm tracking-wide shadow-md hover:shadow-lg transition flex items-center justify-center gap-2 game-press disabled:opacity-70 disabled:pointer-events-none"
           >
             <CheckCircle className="w-4 h-4 stroke-[2.5]" />
-            <span>Konfirmasi &amp; Lanjutkan Permainan</span>
+            <span>{ECONOMIC_ROUND_COPY.confirmButton}</span>
           </button>
         </div>
       </div>
