@@ -66,7 +66,7 @@ export const GameHistorySection: React.FC = () => {
   return (
     <section
       id="history-section"
-      className="flex-1 min-h-0 bg-white rounded-3xl border border-[#EAE9E3] shadow-soft-sm p-3.5 sm:p-4 flex flex-col gap-2.5"
+      className="flex-1 min-h-0 bg-white rounded-3xl border border-[#EAE9E3] shadow-soft-sm p-3.5 sm:p-4 flex flex-col gap-2.5 overflow-hidden"
     >
       {/* Header (Pinned above scroll area) */}
       <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[#EAE9E3] shrink-0">
@@ -155,9 +155,9 @@ export const GameHistorySection: React.FC = () => {
       </div>
 
       {/* Log Feed List (Internal Scroll) */}
-      <div className="flex-1 min-h-[180px] max-h-[300px] lg:max-h-[320px] overflow-y-auto space-y-1.5 pr-1">
+      <div className="flex-1 min-h-[180px] max-h-[320px] lg:min-h-0 lg:max-h-none overflow-y-auto space-y-1.5 pr-1">
         {filteredLogs.length === 0 ? (
-          <div className="h-full min-h-[160px] flex flex-col items-center justify-center text-center px-4 py-6 text-xs text-[#253451]/50 font-medium bg-[#F8F5EC] rounded-2xl border border-dashed border-[#EAE9E3]">
+          <div className="h-full min-h-[140px] lg:min-h-0 flex flex-col items-center justify-center text-center px-4 py-6 text-xs text-[#253451]/50 font-medium bg-[#F8F5EC] rounded-2xl border border-dashed border-[#EAE9E3]">
             <History className="w-6 h-6 text-[#253451]/20 mb-2" />
             <span>Belum ada aktivitas yang cocok dengan filter.</span>
           </div>

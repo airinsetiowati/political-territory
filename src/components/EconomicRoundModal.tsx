@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Coins, CheckCircle, X } from 'lucide-react';
+import { Coins, CheckCircle, X, Clock } from 'lucide-react';
 import { useGame } from '../context/GameContext';
+import { formatEconomicInterval } from '../utils/incomeFormat';
 
 // Keep the exit animation short so the dashboard is usable again immediately.
 const CLOSE_ANIMATION_MS = 160;
@@ -24,7 +25,7 @@ function formatPlayerDisplayName(playerName: string): string {
 }
 
 export const EconomicRoundModal: React.FC = () => {
-  const { latestIncomeSummary, closeIncomeSummary } = useGame();
+  const { latestIncomeSummary, closeIncomeSummary, settings } = useGame();
 
   const [isVisible, setIsVisible] = useState(false);
   const [isClosing, setIsClosing] = useState(false);
@@ -111,6 +112,10 @@ export const EconomicRoundModal: React.FC = () => {
 
   if (!latestIncomeSummary) return null;
 
+  const intervalLabel = formatEconomicInterval(
+    latestIncomeSummary.intervalSeconds ?? settings.economicIntervalSeconds
+  );
+
   // Only a click that starts on the backdrop itself closes the dialog.
   const handleBackdropPointerDown = (event: React.MouseEvent<HTMLDivElement>) => {
     if (event.target === event.currentTarget) {
@@ -167,9 +172,14 @@ export const EconomicRoundModal: React.FC = () => {
             </div>
           </div>
 
-          <p className="text-xs sm:text-sm text-game-navy/70 mb-4 leading-relaxed shrink-0">
-            {ECONOMIC_ROUND_COPY.description}
+          <p className="text-xs sm:text-sm text-game-navy/70 mb-3 leading-relaxed shrink-0">
+            Government Budget (GB) telah otomatis ditambahkan ke kas setiap pemain berdasarkan wilayah yang dikuasai dan bonus Opportunity setiap <strong>{intervalLabel}</strong>.
           </p>
+
+          <div className="mb-4 inline-flex items-center gap-1.5 self-start px-3 py-1 rounded-full bg-[#F8F5EC] border border-[#EAE9E3] text-[11px] font-bold text-[#253451] shrink-0">
+            <Clock className="w-3.5 h-3.5 text-[#D9A732]" />
+            <span>Interval Penghasilan: Setiap {intervalLabel}</span>
+          </div>
 
           {/* Player Payout Breakdown */}
           <div className="space-y-2.5 mb-5 pr-1 -mr-1 overflow-y-auto overscroll-contain flex-1 min-h-0">
@@ -197,7 +207,7 @@ export const EconomicRoundModal: React.FC = () => {
 
                   <div className="text-right shrink-0">
                     <span className="inline-flex items-center gap-1 text-xs font-bold font-mono text-[#2e6d34] bg-[#73B77A]/20 px-2.5 py-1 rounded-xl border border-[#73B77A]/40 shadow-xs">
-                      +{dist.totalReceived} GB
+                      +{dist.totalReceived} GB / {intervalLabel}
                     </span>
                     <div className="text-[11px] text-game-navy/50 font-mono mt-0.5">
                       {ECONOMIC_ROUND_COPY.treasuryLabel} {dist.newBalance} GB

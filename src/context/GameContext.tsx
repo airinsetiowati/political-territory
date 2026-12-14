@@ -16,7 +16,8 @@ import {
   TerritoryBonus,
   DiceState,
   DiceRollLog,
-  PendingClaim
+  PendingClaim,
+  ActivePolicySelection
 } from '../types/game';
 import { 
   DEFAULT_TERRITORIES, 
@@ -40,6 +41,8 @@ import {
 } from '../services/storageService';
 import { soundEffects } from '../services/audioService';
 import { validateStrategicInvestmentPrerequisite } from '../utils/opportunityRules';
+import { computePlayerIncome, formatEconomicInterval } from '../utils/incomeFormat';
+import { getCurrentTurnPendingClaim, resolveClaimForAction, rollDieValue } from '../utils/dice';
 
 interface GameContextType {
   // State
@@ -78,7 +81,7 @@ interface GameContextType {
   closeIncomeSummary: () => void;
 
   // Territory & Claims
-  claimTerritory: (playerId: string, territoryId: string, cardCode: string, rollerPlayerId?: string) => { success: boolean; message: string };
+  claimTerritory: (playerId: string, territoryId: string, cardCode: string, rollerPlayerId?: string, claimId?: string) => { success: boolean; message: string };
   revokeTerritoryClaim: (territoryId: string, refundGB?: boolean) => { success: boolean; message: string };
   assignTerritoryOwner: (territoryId: string, newOwnerId: string | null) => void;
   updateTerritory: (territoryId: string, updates: Partial<Territory>) => void;
@@ -115,6 +118,11 @@ interface GameContextType {
   // Asset uploads
   setCustomMapImage: (dataUrl: string) => Promise<void>;
   setCustomCardBack: (type: 'policy' | 'event', dataUrl: string) => Promise<void>;
+
+  // Policy Card Map Selection
+  activePolicySelection: ActivePolicySelection | null;
+  setActivePolicySelection: (selection: ActivePolicySelection | null) => void;
+  clearActivePolicySelection: () => void;
 
   // Dice System & Turn Management
   activePlayer: Player;
@@ -190,6 +198,14 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [latestIncomeSummary, setLatestIncomeSummary] = useState<IncomeDistributionSummary | null>(null);
   const [activeModal, setActiveModal] = useState<string | null>(null);
   const [activeModalData, setActiveModalData] = useState<any>(null);
+  const [activePolicySelection, setActivePolicySelectionState] = useState<ActivePolicySelection | null>(null);
+
+  const setActivePolicySelection = (selection: ActivePolicySelection | null) => {
+    setActivePolicySelectionState(selection);
+  };
+  const clearActivePolicySelection = () => {
+    setActivePolicySelectionState(null);
+  };
 
   // Active turn player resolution (strictly by player ID)
   const activePlayer = players.find(p => p.id === (settings.activePlayerId || players[0]?.id)) || players[0] || INITIAL_PLAYERS[0];
@@ -197,17 +213,21 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
   // Unresolved claim rights created by dice rolls. These survive turn changes
   // until a claim is executed or explicitly skipped.
   const pendingClaims = diceState.pendingClaims || [];
-  const activePendingClaim =
-    pendingClaims.find(c => c.playerId === activePlayer?.id) ||
-    pendingClaims[pendingClaims.length - 1] ||
-    null;
+  const currentTurnNumber = settings.currentTurn || 1;
+  const activePendingClaim = getCurrentTurnPendingClaim(
+    diceState,
+    activePlayer?.id,
+    currentTurnNumber
+  );
 
-  // Player who owns the active claim phase (strictly by player ID). Prefer the
-  // current turn player's own claim, otherwise show the oldest surviving claim.
+  // Player who owns the active claim phase on the current turn (strictly by player ID).
+  // Never falls back to another player's saved claim from an earlier turn.
   const claimTurnPlayer = activePendingClaim
     ? (players.find(p => p.id === activePendingClaim.playerId) || null)
-    : (diceState.hasRolledThisTurn && diceState.lastRolledByPlayerId
-        ? (players.find(p => p.id === diceState.lastRolledByPlayerId) || null)
+    : (diceState.hasRolledThisTurn &&
+       diceState.lastRolledByPlayerId === activePlayer?.id &&
+       (diceState.lastRolledAtTurn == null || diceState.lastRolledAtTurn === currentTurnNumber)
+        ? activePlayer
         : null);
 
   // Only a running dice animation truly locks the table. Claims are allowed to
@@ -223,6 +243,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   // Synchronous refs for async rollDice & race-free checks
   const isRollingRef = useRef(false);
+  const activeRollTokenRef = useRef<string | null>(null);
   const isClaimingRef = useRef(false);
   const isResolvingCrisisRef = useRef(false);
   const playersRef = useRef(players);
@@ -230,6 +251,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const policyCardsRef = useRef(policyCards);
   const crisisCardsRef = useRef(crisisCards);
   const settingsRef = useRef(settings);
+  const economyConfigRef = useRef(economyConfig);
   const diceStateRef = useRef(diceState);
   const logsRef = useRef(logs);
   const devicePlayerIdRef = useRef(devicePlayerId);
@@ -238,6 +260,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
   policyCardsRef.current = policyCards;
   crisisCardsRef.current = crisisCards;
   settingsRef.current = settings;
+  economyConfigRef.current = economyConfig;
   diceStateRef.current = diceState;
   logsRef.current = logs;
   devicePlayerIdRef.current = devicePlayerId;
@@ -280,7 +303,10 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
         settingsRef.current = payload.settings;
         setSettingsState(payload.settings);
       }
-      if (payload.economyConfig) setEconomyConfigState(payload.economyConfig);
+      if (payload.economyConfig) {
+        economyConfigRef.current = payload.economyConfig;
+        setEconomyConfigState(payload.economyConfig);
+      }
       if (payload.diceState) {
         diceStateRef.current = payload.diceState;
         setDiceState(payload.diceState);
@@ -294,6 +320,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (data.type === 'DICE_START_ROLL') {
         const nextDice: DiceState = {
           ...diceStateRef.current,
+          currentValue: null,
           isRolling: true,
           rollingPlayerId: data.payload?.playerId || diceStateRef.current.rollingPlayerId || null,
           turnPhase: 'rolling',
@@ -388,7 +415,10 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
         else if (e.key === 'pt_logs') {
           logsRef.current = parsed;
           setLogsState(parsed);
-        } else if (e.key === 'pt_economy') setEconomyConfigState(parsed);
+        } else if (e.key === 'pt_economy') {
+          economyConfigRef.current = parsed;
+          setEconomyConfigState(parsed);
+        }
       } catch {}
     };
 
@@ -468,8 +498,17 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
     crisisCardsRef.current = previous.crisisCards;
     logsRef.current = previous.logs;
     settingsRef.current = previous.settings;
-    if (previous.diceState) diceStateRef.current = previous.diceState;
+    if (previous.diceState) {
+      const sanitizedDice: DiceState = {
+        ...previous.diceState,
+        isRolling: false,
+        rollingPlayerId: null,
+      };
+      diceStateRef.current = sanitizedDice;
+    }
 
+    isRollingRef.current = false;
+    activeRollTokenRef.current = null;
     setPlayersState(previous.players);
     setTerritoriesState(previous.territories);
     setPolicyCardsState(previous.policyCards);
@@ -478,7 +517,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setOpportunityCardsState(previous.opportunityCards);
     setLogsState(previous.logs);
     setSettingsState(previous.settings);
-    if (previous.diceState) setDiceState(previous.diceState);
+    if (previous.diceState) setDiceState(diceStateRef.current);
     setUndoHistory(rest);
 
     saveLocalState('pt_players', previous.players);
@@ -489,7 +528,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
     saveLocalState('pt_opp_cards', previous.opportunityCards);
     saveLocalState('pt_logs', previous.logs);
     saveLocalState('pt_settings', previous.settings);
-    if (previous.diceState) saveLocalState('pt_dice', previous.diceState);
+    if (previous.diceState) saveLocalState('pt_dice', diceStateRef.current);
 
     broadcastGameEvent({
       type: 'STATE_SYNC',
@@ -502,7 +541,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
         opportunityCards: previous.opportunityCards,
         logs: previous.logs,
         settings: previous.settings,
-        diceState: previous.diceState,
+        diceState: previous.diceState ? diceStateRef.current : undefined,
       }
     });
     soundEffects.playClick();
@@ -517,12 +556,14 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const entry: GameLog = {
       id: `log-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
       timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
-      round: settings.currentRound,
+      round: settingsRef.current.currentRound,
       type,
       description,
       ...extra,
     };
-    setLogsState(prev => [entry, ...prev]);
+    const updatedLogs = [entry, ...logsRef.current];
+    logsRef.current = updatedLogs;
+    setLogsState(updatedLogs);
   };
 
   // Match timer helpers (absolute end time keeps every client in sync)
@@ -609,35 +650,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   // Calculations (Centralized Economic & VP System)
   const calculatePlayerIncome = (player: Player) => {
-    // 1. Territory base income & specific territory bonuses
-    const ownedTerrs = territories.filter(t => t.ownerId === player.id);
-    let baseIncome = 0;
-    let territoryBonusIncome = 0;
-
-    ownedTerrs.forEach(t => {
-      const catConfig = economyConfig[t.category];
-      const terrBase = catConfig ? catConfig.baseIncome : t.baseIncome;
-      baseIncome += terrBase;
-
-      const bonusSum = (t.activeBonuses || []).reduce((bSum, b) => bSum + (b.incomeBonus || 0), 0);
-      territoryBonusIncome += bonusSum;
-    });
-
-    // 2. General Opportunity recurring income (only cards without targetTerritoryId to prevent duplicate counting)
-    const generalOpportunityIncome = (player.activeOpportunities || []).reduce((sum, opp) => {
-      if (opp.targetTerritoryId) return sum; // Already accounted for in territory activeBonuses
-      return sum + (opp.recurringGB || 0);
-    }, 0);
-
-    const totalOpportunityIncome = territoryBonusIncome + generalOpportunityIncome;
-    const totalIncome = baseIncome + totalOpportunityIncome;
-
-    return {
-      baseIncome,
-      territoryBonusIncome,
-      opportunityIncome: totalOpportunityIncome,
-      totalIncome
-    };
+    return computePlayerIncome(player, territories, economyConfig);
   };
 
   const calculatePlayerVictoryPoints = (player: Player) => {
@@ -703,14 +716,23 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
     takeSnapshot();
     soundEffects.playEconomicIncome();
 
-    const currentRound = settings.currentRound;
+    // Read the latest synced state so newly claimed territories and interval
+    // settings are always reflected accurately across all 2-4 players.
+    const currentPlayers = getLocalState<Player[]>('pt_players', playersRef.current) || playersRef.current;
+    const currentTerritories = getLocalState<Territory[]>('pt_territories', territoriesRef.current) || territoriesRef.current;
+    const currentSettings = getLocalState<GameSettings>('pt_settings', settingsRef.current) || settingsRef.current;
+    const currentEconomy = getLocalState<EconomyConfig>('pt_economy', economyConfigRef.current) || economyConfigRef.current;
+    const currentLogs = logsRef.current;
+
+    const currentRound = currentSettings.currentRound;
     const nextRound = currentRound + 1;
+    const intervalSeconds = currentSettings.economicIntervalSeconds || 300;
+    const intervalLabel = formatEconomicInterval(intervalSeconds);
 
     // Calculate every payout from the current snapshot once, outside of React
-    // state updaters. This keeps the summary exact (StrictMode double-invokes
-    // updaters, which previously duplicated entries) and credits income once.
-    const payouts = players.map(player => {
-      const income = calculatePlayerIncome(player);
+    // state updaters. Strictly matches each territory's ownerId to player.id.
+    const payouts = currentPlayers.map(player => {
+      const income = computePlayerIncome(player, currentTerritories, currentEconomy);
       const distribution: IncomeDistributionSummary['distributions'][number] = {
         playerId: player.id,
         playerName: player.name,
@@ -725,53 +747,48 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const payoutByPlayerId = new Map(payouts.map(payout => [payout.playerId, payout]));
     const summaryDistributions: IncomeDistributionSummary['distributions'] = payouts.map(payout => payout.distribution);
 
-    // 1. Distribute income to all players and decrement player-level active opportunities
-    setPlayersState(prevPlayers => {
-      return prevPlayers.map(player => {
-        const payout = payoutByPlayerId.get(player.id);
-        if (!payout) return player;
+    // 1. Distribute income to each player's own GB balance and decrement player-level active opportunities
+    const updatedPlayers = currentPlayers.map(player => {
+      const payout = payoutByPlayerId.get(player.id);
+      if (!payout) return player;
 
-        // Decrement remaining cycles on active opportunities
-        const updatedOpps = (player.activeOpportunities || []).map(opp => {
-          if (opp.isPermanent) return opp;
-          return { ...opp, remainingCycles: opp.remainingCycles - 1 };
-        }).filter(opp => opp.isPermanent || opp.remainingCycles > 0);
+      const updatedOpps = (player.activeOpportunities || []).map(opp => {
+        if (opp.isPermanent) return opp;
+        return { ...opp, remainingCycles: opp.remainingCycles - 1 };
+      }).filter(opp => opp.isPermanent || opp.remainingCycles > 0);
 
-        return {
-          ...player,
-          budget: player.budget + payout.income.totalIncome,
-          activeOpportunities: updatedOpps,
-        };
-      });
+      return {
+        ...player,
+        budget: player.budget + payout.income.totalIncome,
+        activeOpportunities: updatedOpps,
+      };
     });
 
     // 2. Decrement remaining cycles on territory active bonuses
-    setTerritoriesState(prevTerrs => {
-      return prevTerrs.map(t => {
-        if (!t.activeBonuses || t.activeBonuses.length === 0) return t;
-        const updatedBonuses = t.activeBonuses.map(b => {
-          if (b.isPermanent || b.remainingCycles === undefined || b.remainingCycles <= 0) return b;
-          return { ...b, remainingCycles: b.remainingCycles - 1 };
-        }).filter(b => b.isPermanent || b.remainingCycles === undefined || b.remainingCycles > 0);
-        return {
-          ...t,
-          activeBonuses: updatedBonuses
-        };
-      });
+    const updatedTerritories = currentTerritories.map(t => {
+      if (!t.activeBonuses || t.activeBonuses.length === 0) return t;
+      const updatedBonuses = t.activeBonuses.map(b => {
+        if (b.isPermanent || b.remainingCycles === undefined || b.remainingCycles <= 0) return b;
+        return { ...b, remainingCycles: b.remainingCycles - 1 };
+      }).filter(b => b.isPermanent || b.remainingCycles === undefined || b.remainingCycles > 0);
+      return {
+        ...t,
+        activeBonuses: updatedBonuses
+      };
     });
 
     // 3. Check mission condition fulfillments
     setMissionCardsState(prevMissions => {
       return prevMissions.map(mis => {
         if (mis.status === 'active' && mis.assignedPlayerId) {
-          const player = players.find(p => p.id === mis.assignedPlayerId);
+          const player = currentPlayers.find(p => p.id === mis.assignedPlayerId);
           if (player) {
             let satisfied = false;
             if (mis.conditionType === 'own_category_count' && mis.targetCategory && mis.targetCount) {
-              const count = territories.filter(t => t.ownerId === player.id && t.category === mis.targetCategory).length;
+              const count = currentTerritories.filter(t => t.ownerId === player.id && t.category === mis.targetCategory).length;
               if (count >= mis.targetCount) satisfied = true;
             } else if (mis.conditionType === 'reach_income' && mis.targetValue) {
-              const inc = calculatePlayerIncome(player);
+              const inc = computePlayerIncome(player, currentTerritories, currentEconomy);
               if (inc.totalIncome >= mis.targetValue) satisfied = true;
             }
           }
@@ -780,43 +797,86 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
       });
     });
 
-    // 4. Log the event with payout breakdown
+    // 4. Log the event with payout breakdown and configured interval
     const payoutSummaryText = summaryDistributions
       .map(d => `${d.playerName}: +${d.totalReceived} GB (Saldo: ${d.newBalance} GB)`)
       .join(' | ');
 
-    addLog(
-      'economic_round',
-      `Siklus Ekonomi Putaran #${currentRound} selesai! Pendapatan GB dibagikan: ${payoutSummaryText}. Memulai Putaran #${nextRound}.`,
-      { round: currentRound }
-    );
+    const roundLogEntry: GameLog = {
+      id: `log-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
+      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
+      round: currentRound,
+      type: 'economic_round',
+      description: `Siklus Ekonomi Putaran #${currentRound} (Setiap ${intervalLabel}) selesai! Pendapatan GB dibagikan: ${payoutSummaryText}. Memulai Putaran #${nextRound}.`,
+    };
+    const updatedLogs = [roundLogEntry, ...currentLogs];
 
     // 5. Update settings: next round, reset timer
-    setSettingsState(s => ({
-      ...s,
+    const updatedSettings: GameSettings = {
+      ...currentSettings,
       currentRound: nextRound,
-      timerRemainingSeconds: s.economicIntervalSeconds,
-    }));
+      timerRemainingSeconds: intervalSeconds,
+    };
+
+    // Commit refs, React state, localStorage, and multi-tab sync atomically
+    playersRef.current = updatedPlayers;
+    territoriesRef.current = updatedTerritories;
+    settingsRef.current = updatedSettings;
+    logsRef.current = updatedLogs;
+
+    setPlayersState(updatedPlayers);
+    setTerritoriesState(updatedTerritories);
+    setSettingsState(updatedSettings);
+    setLogsState(updatedLogs);
+
+    saveLocalState('pt_players', updatedPlayers);
+    saveLocalState('pt_territories', updatedTerritories);
+    saveLocalState('pt_settings', updatedSettings);
+    saveLocalState('pt_logs', updatedLogs);
+
+    broadcastGameEvent({
+      type: 'STATE_SYNC',
+      payload: {
+        players: updatedPlayers,
+        territories: updatedTerritories,
+        settings: updatedSettings,
+        logs: updatedLogs,
+      }
+    });
 
     // 6. Set latest income summary for the modal
     setLatestIncomeSummary({
       round: currentRound,
+      intervalSeconds,
       distributions: summaryDistributions,
     });
   };
 
   const resetEconomicTimer = () => {
     soundEffects.playClick();
-    setSettingsState(s => ({ ...s, timerRemainingSeconds: s.economicIntervalSeconds }));
+    const updatedSettings: GameSettings = {
+      ...settingsRef.current,
+      timerRemainingSeconds: settingsRef.current.economicIntervalSeconds,
+    };
+    settingsRef.current = updatedSettings;
+    setSettingsState(updatedSettings);
+    saveLocalState('pt_settings', updatedSettings);
     addLog('game_control', 'Economic timer reset to full interval.');
   };
 
   const setEconomicInterval = (seconds: number) => {
-    setSettingsState(s => ({
-      ...s,
+    const updatedSettings: GameSettings = {
+      ...settingsRef.current,
       economicIntervalSeconds: seconds,
-      timerRemainingSeconds: seconds
-    }));
+      timerRemainingSeconds: seconds,
+    };
+    settingsRef.current = updatedSettings;
+    setSettingsState(updatedSettings);
+    saveLocalState('pt_settings', updatedSettings);
+    broadcastGameEvent({
+      type: 'STATE_SYNC',
+      payload: { settings: updatedSettings },
+    });
   };
 
   const closeIncomeSummary = () => {
@@ -837,6 +897,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
       claimedAtTime: undefined,
       activeBonuses: [],
     }));
+    territoriesRef.current = resetTerritories;
     setTerritoriesState(resetTerritories);
 
     // 2. Reset policy cards usage
@@ -846,6 +907,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
       usedByPlayerId: undefined,
       usedAtRound: undefined,
     }));
+    policyCardsRef.current = resetPolicies;
     setPolicyCardsState(resetPolicies);
 
     // 3. Reset crisis cards
@@ -912,7 +974,11 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
       pendingClaims: [],
       history: [],
     };
+    isRollingRef.current = false;
+    activeRollTokenRef.current = null;
+    diceStateRef.current = freshDiceState;
     setDiceState(freshDiceState);
+    setActivePolicySelectionState(null);
 
     // 7. Clear old logs and start fresh match log
     const initialLogs: GameLog[] = [
@@ -924,6 +990,8 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
         description: `Pertandingan resmi dimulai dengan ${players.length} pemain (${players.map(p => `${p.name} [${p.color.toUpperCase()}: ${p.budget} GB]`).join(', ')}). Build, Govern, Prosper!`,
       }
     ];
+    playersRef.current = players;
+    logsRef.current = initialLogs;
     setLogsState(initialLogs);
 
     saveLocalState('pt_players', players);
@@ -1116,6 +1184,8 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
       gameTimerEndsAt: null,
       gameTimerExpired: false,
     };
+    isRollingRef.current = false;
+    activeRollTokenRef.current = null;
     playersRef.current = resetPlayers;
     territoriesRef.current = resetTerritories;
     policyCardsRef.current = resetPolicies;
@@ -1126,6 +1196,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     setSettingsState(resetSettings);
     setDiceState(DEFAULT_DICE_STATE);
+    setActivePolicySelectionState(null);
     setLatestIncomeSummary(null);
     setUndoHistory([]);
     closeModal();
@@ -1175,19 +1246,24 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
     // Release any territories owned by this player
     setTerritoriesState(prev => prev.map(t => t.ownerId === id ? { ...t, ownerId: null } : t));
 
-    if (remainingPlayers.length > 0 && (settings.activePlayerId === id || diceState.lastRolledByPlayerId === id)) {
-      const nextActiveId = remainingPlayers[0].id;
+    if (remainingPlayers.length > 0 && (settings.activePlayerId === id || diceState.lastRolledByPlayerId === id || (diceState.pendingClaims || []).some(c => c.playerId === id))) {
+      const nextActiveId = settings.activePlayerId === id ? remainingPlayers[0].id : settings.activePlayerId;
       setSettingsState(s => ({ ...s, activePlayerId: nextActiveId }));
       setDiceState(d => ({
         ...d,
-        currentValue: null,
-        isRolling: false,
-        rollingPlayerId: null,
-        lastRolledByPlayerId: null,
-        lastRolledAtRound: null,
-        lastRolledAtTurn: null,
-        hasRolledThisTurn: false,
-        turnPhase: 'waiting_roll',
+        ...(settings.activePlayerId === id || d.lastRolledByPlayerId === id
+          ? {
+              currentValue: null,
+              isRolling: false,
+              rollingPlayerId: null,
+              lastRolledByPlayerId: null,
+              lastRolledAtRound: null,
+              lastRolledAtTurn: null,
+              hasRolledThisTurn: false,
+              turnPhase: 'waiting_roll' as const,
+            }
+          : {}),
+        pendingClaims: (d.pendingClaims || []).filter(c => c.playerId !== id),
       }));
     }
     soundEffects.playClick();
@@ -1257,7 +1333,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   // Territory Claim Logic
-  const claimTerritory = (playerId: string, territoryId: string, cardCode: string, rollerPlayerId?: string): { success: boolean; message: string } => {
+  const claimTerritory = (playerId: string, territoryId: string, cardCode: string, rollerPlayerId?: string, claimId?: string): { success: boolean; message: string } => {
     if (isClaimingRef.current) {
       return { success: false, message: 'Proses klaim sedang diproses. Mohon tunggu sebentar.' };
     }
@@ -1309,13 +1385,17 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
       };
     }
 
-    // Resolve the claim that authorises this action. When the caller specifies a
-    // roller, use that exact claim; otherwise prefer the current turn player's
-    // claim, then the most recent surviving claim.
-    const authorisedClaim =
-      (rollerPlayerId ? availableClaims.find(c => c.playerId === rollerPlayerId) : undefined) ||
-      availableClaims.find(c => c.playerId === currentActive?.id) ||
-      availableClaims[availableClaims.length - 1];
+    // Resolve the claim that authorises this action. When a specific claimId
+    // or roller is specified, use that exact claim; otherwise prefer the current
+    // turn player's claim.
+    const currentTurnNum = currentSettings.currentTurn || 1;
+    const authorisedClaim = resolveClaimForAction(
+      availableClaims,
+      currentTurnNum,
+      currentActive?.id,
+      rollerPlayerId,
+      claimId
+    );
 
     // When the caller explicitly names the roller (e.g. after clicking a saved
     // claim strip), never silently substitute another player's dice right.
@@ -1327,14 +1407,29 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
       };
     }
 
+    if (!authorisedClaim) {
+      return {
+        success: false,
+        message: `${currentActive?.name || 'Pemain aktif'} harus melakukan Roll Dice terlebih dahulu sebelum mengklaim wilayah.`
+      };
+    }
+
     const rollerId = authorisedClaim.playerId;
     const roller = currentPlayers.find(p => p.id === rollerId);
     if (!roller) {
       return { success: false, message: 'Pemain pelempar dadu tidak ditemukan.' };
     }
 
-    // The selected owner may be any player. The roller only authorises the claim.
-    const effectivePlayerId = playerId || rollerId;
+    // The player receiving the territory must always match the claiming roller
+    // so Player 2/3/4 can never receive a territory from Player 1's claim.
+    if (playerId && playerId !== rollerId) {
+      return {
+        success: false,
+        message: `Wilayah hanya dapat diklaim untuk pemain yang sedang aktif melakukan Claim (${roller.name}).`
+      };
+    }
+
+    const effectivePlayerId = rollerId;
     const player = currentPlayers.find(p => p.id === effectivePlayerId);
     if (!player) {
       return { success: false, message: 'Pemain pemilik wilayah yang dipilih tidak ditemukan.' };
@@ -1405,7 +1500,11 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     // 4. Card reuse check
     if (card.isUsed && !card.isReusable) {
-      return { success: false, message: `Kartu Policy "${card.code}" sudah digunakan sebelumnya dan tidak dapat dipakai lagi!` };
+      const usedBy = card.usedByPlayerId ? currentPlayers.find(p => p.id === card.usedByPlayerId) : null;
+      return {
+        success: false,
+        message: `Kartu Policy "${card.code}" sudah digunakan sebelumnya${usedBy ? ` oleh ${usedBy.name}` : ''} dan tidak dapat dipakai lagi!`
+      };
     }
 
     // 5. Category compatibility check (Critical requirement)
@@ -1479,12 +1578,13 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
       // 4. Record claim in Game History. The owner may differ from the roller;
       // every financial/VP effect is still applied by the selected Player ID.
       const rollerNote = rollerId !== effectivePlayerId ? ` atas hak lemparan dadu ${roller.name}` : '';
+      const intervalLabel = formatEconomicInterval(currentSettings.economicIntervalSeconds);
       const claimLogEntry: GameLog = {
         id: `log-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
         timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
         round: currentSettings.currentRound,
         type: 'claim',
-        description: `${player.name} berhasil mengklaim ${territory.name} (${territory.category.toUpperCase()}) seharga ${claimCost} GB menggunakan kartu ${card.code}${rollerNote}. Base +${basePoints} VP, +${baseIncome} GB/siklus.`,
+        description: `${player.name} berhasil mengklaim ${territory.name} (${territory.category.toUpperCase()}) seharga ${claimCost} GB menggunakan kartu ${card.code}${rollerNote}. Base +${basePoints} VP, +${baseIncome} GB / ${intervalLabel}.`,
         playerId: effectivePlayerId,
         playerName: player.name,
         playerColor: player.color,
@@ -1498,14 +1598,21 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
       // older player's claim) stay available until they are used or skipped.
       const claimQueue = currentDice.pendingClaims || [];
       const remainingClaims = claimQueue.filter(c => c.id !== authorisedClaim.id);
-      const rollerIsActive = rollerId === (currentSettings.activePlayerId || currentPlayers[0]?.id);
+      const isLegacyClaim = authorisedClaim.id.startsWith('legacy-');
+      const isCurrentTurnClaim =
+        rollerId === (currentSettings.activePlayerId || currentPlayers[0]?.id) &&
+        (isLegacyClaim
+          ? (currentDice.hasRolledThisTurn &&
+             currentDice.lastRolledByPlayerId === rollerId &&
+             (currentDice.lastRolledAtTurn == null || currentDice.lastRolledAtTurn === currentTurnNum))
+          : authorisedClaim.turn === currentTurnNum);
 
       let updatedSettings: GameSettings = currentSettings;
       let updatedDiceState: DiceState;
       const newLogs: GameLog[] = [];
 
-      if (rollerIsActive) {
-        // Only the player whose turn is actually active advances the turn order.
+      if (isCurrentTurnClaim) {
+        // Only resolving the active turn's own claim advances the turn order.
         const rollerIndex = updatedPlayers.findIndex(p => p.id === rollerId);
         const nextIndex = rollerIndex >= 0 ? (rollerIndex + 1) % updatedPlayers.length : 0;
         const nextPlayer = updatedPlayers[nextIndex] || updatedPlayers[0];
@@ -1562,6 +1669,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setLogsState(updatedLogs);
       setSettingsState(updatedSettings);
       setDiceState(updatedDiceState);
+      setActivePolicySelectionState(null);
 
       saveLocalState('pt_players', updatedPlayers);
       saveLocalState('pt_territories', updatedTerritories);
@@ -1593,16 +1701,19 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const revokeTerritoryClaim = (territoryId: string, refundGB: boolean = false): { success: boolean; message: string } => {
     takeSnapshot();
-    const territory = territories.find(t => t.id === territoryId);
+    const currentTerritories = getLocalState<Territory[]>('pt_territories', territoriesRef.current) || territoriesRef.current;
+    const currentPlayers = getLocalState<Player[]>('pt_players', playersRef.current) || playersRef.current;
+    const currentPolicyCards = getLocalState<PolicyCard[]>('pt_policy_cards', policyCardsRef.current) || policyCardsRef.current;
+
+    const territory = currentTerritories.find(t => t.id === territoryId);
     if (!territory) return { success: false, message: 'Territory not found.' };
     if (!territory.ownerId) return { success: false, message: 'Territory is not currently claimed.' };
 
     const oldOwnerId = territory.ownerId;
-    const player = players.find(p => p.id === oldOwnerId);
+    const player = currentPlayers.find(p => p.id === oldOwnerId);
     const refundAmount = refundGB ? territory.claimCost : 0;
 
-    // Remove territory from player
-    setPlayersState(prev => prev.map(p => {
+    const updatedPlayers = currentPlayers.map(p => {
       if (p.id === oldOwnerId) {
         return {
           ...p,
@@ -1611,10 +1722,9 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
         };
       }
       return p;
-    }));
+    });
 
-    // Reset territory ownership
-    setTerritoriesState(prev => prev.map(t => {
+    const updatedTerritories = currentTerritories.map(t => {
       if (t.id === territoryId) {
         return {
           ...t,
@@ -1625,10 +1735,9 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
         };
       }
       return t;
-    }));
+    });
 
-    // If a policy card was marked used for this territory, free it
-    setPolicyCardsState(prev => prev.map(c => {
+    const updatedPolicyCards = currentPolicyCards.map(c => {
       if (c.targetTerritoryId === territoryId && c.usedByPlayerId === oldOwnerId) {
         return {
           ...c,
@@ -1638,7 +1747,17 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
         };
       }
       return c;
-    }));
+    });
+
+    playersRef.current = updatedPlayers;
+    territoriesRef.current = updatedTerritories;
+    policyCardsRef.current = updatedPolicyCards;
+    setPlayersState(updatedPlayers);
+    setTerritoriesState(updatedTerritories);
+    setPolicyCardsState(updatedPolicyCards);
+    saveLocalState('pt_players', updatedPlayers);
+    saveLocalState('pt_territories', updatedTerritories);
+    saveLocalState('pt_policy_cards', updatedPolicyCards);
 
     addLog(
       'claim',
@@ -1652,33 +1771,45 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
     );
 
+    broadcastGameEvent({
+      type: 'STATE_SYNC',
+      payload: {
+        players: updatedPlayers,
+        territories: updatedTerritories,
+        policyCards: updatedPolicyCards,
+        logs: logsRef.current,
+      }
+    });
+
     soundEffects.playClick();
     return { success: true, message: `Revoked claim on ${territory.name}.` };
   };
 
   const assignTerritoryOwner = (territoryId: string, newOwnerId: string | null) => {
     takeSnapshot();
-    const terr = territories.find(t => t.id === territoryId);
+    const currentTerritories = getLocalState<Territory[]>('pt_territories', territoriesRef.current) || territoriesRef.current;
+    const currentPlayers = getLocalState<Player[]>('pt_players', playersRef.current) || playersRef.current;
+    const currentSettings = settingsRef.current;
+
+    const terr = currentTerritories.find(t => t.id === territoryId);
     if (!terr) return;
     const oldOwnerId = terr.ownerId;
-    const oldPlayer = players.find(p => p.id === oldOwnerId);
-    const newPlayer = players.find(p => p.id === newOwnerId);
+    const oldPlayer = currentPlayers.find(p => p.id === oldOwnerId);
+    const newPlayer = currentPlayers.find(p => p.id === newOwnerId);
 
-    // Update territory
-    setTerritoriesState(prev => prev.map(t => {
+    const updatedTerritories = currentTerritories.map(t => {
       if (t.id === territoryId) {
         return {
           ...t,
           ownerId: newOwnerId,
-          claimedAtRound: newOwnerId ? (t.claimedAtRound || settings.currentRound) : null,
+          claimedAtRound: newOwnerId ? (t.claimedAtRound || currentSettings.currentRound) : null,
           claimedAtTime: newOwnerId ? (t.claimedAtTime || new Date().toLocaleTimeString()) : undefined,
         };
       }
       return t;
-    }));
+    });
 
-    // Update players territoryIds
-    setPlayersState(prev => prev.map(p => {
+    const updatedPlayers = currentPlayers.map(p => {
       if (p.id === oldOwnerId && oldOwnerId !== newOwnerId) {
         return { ...p, territoryIds: p.territoryIds.filter(id => id !== territoryId) };
       }
@@ -1686,7 +1817,14 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
         return { ...p, territoryIds: [...p.territoryIds, territoryId] };
       }
       return p;
-    }));
+    });
+
+    territoriesRef.current = updatedTerritories;
+    playersRef.current = updatedPlayers;
+    setTerritoriesState(updatedTerritories);
+    setPlayersState(updatedPlayers);
+    saveLocalState('pt_territories', updatedTerritories);
+    saveLocalState('pt_players', updatedPlayers);
 
     addLog(
       'claim',
@@ -1700,6 +1838,15 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
         territoryId
       }
     );
+
+    broadcastGameEvent({
+      type: 'STATE_SYNC',
+      payload: {
+        territories: updatedTerritories,
+        players: updatedPlayers,
+        logs: logsRef.current,
+      }
+    });
     soundEffects.playClick();
   };
 
@@ -2360,7 +2507,14 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const updateEconomyConfig = (updates: Partial<EconomyConfig>) => {
     takeSnapshot();
-    setEconomyConfigState(prev => ({ ...prev, ...updates }));
+    const updatedEconomy = { ...economyConfigRef.current, ...updates };
+    economyConfigRef.current = updatedEconomy;
+    setEconomyConfigState(updatedEconomy);
+    saveLocalState('pt_economy', updatedEconomy);
+    broadcastGameEvent({
+      type: 'STATE_SYNC',
+      payload: { economyConfig: updatedEconomy },
+    });
   };
 
   const updateGameSettings = (updates: Partial<GameSettings>) => {
@@ -2387,10 +2541,29 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }));
   };
 
+  // Recover if diceState was persisted with isRolling: true (e.g. page refreshed mid-roll)
+  useEffect(() => {
+    if (!diceState.isRolling || isRollingRef.current) return;
+    const recoveryTimer = setTimeout(() => {
+      if (!isRollingRef.current && diceStateRef.current.isRolling) {
+        const recovered: DiceState = {
+          ...diceStateRef.current,
+          isRolling: false,
+          rollingPlayerId: null,
+          turnPhase: diceStateRef.current.hasRolledThisTurn ? 'claim_pending' : 'waiting_roll',
+        };
+        diceStateRef.current = recovered;
+        setDiceState(recovered);
+        saveLocalState('pt_dice', recovered);
+      }
+    }, 2000);
+    return () => clearTimeout(recoveryTimer);
+  }, [diceState.isRolling]);
+
   // Dice System & Turn Management
   const rollDice = async (playerId?: string): Promise<number> => {
     const currentSettings = getLocalState<GameSettings>('pt_settings', settingsRef.current) || settingsRef.current;
-    const currentPlayers = playersRef.current;
+    const currentPlayers = getLocalState<Player[]>('pt_players', playersRef.current) || playersRef.current;
     const currentDice = getLocalState<DiceState>('pt_dice', diceStateRef.current) || diceStateRef.current;
     const currentDeviceId = devicePlayerIdRef.current;
 
@@ -2417,23 +2590,31 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     const currentTurnNum = currentSettings.currentTurn || 1;
     const currentRoundNum = currentSettings.currentRound || 1;
-    const existingActiveClaim = (currentDice.pendingClaims || []).find(c => c.playerId === currentActive.id);
+    const currentTurnClaim = getCurrentTurnPendingClaim(
+      currentDice,
+      currentActive.id,
+      currentTurnNum
+    );
 
     if (
-      existingActiveClaim ||
-      currentDice.hasRolledThisTurn ||
+      currentTurnClaim ||
+      (currentDice.hasRolledThisTurn && currentDice.lastRolledByPlayerId === currentActive.id) ||
       (currentDice.lastRolledAtTurn === currentTurnNum && currentDice.lastRolledByPlayerId === currentActive.id)
     ) {
-      throw new Error(`${currentActive.name} sudah memiliki hasil dadu yang belum diselesaikan. Klaim wilayah atau lewati klaim tersebut terlebih dahulu.`);
+      throw new Error(`${currentActive.name} sudah melakukan lemparan dadu pada giliran ini. Klaim wilayah atau oper giliran terlebih dahulu.`);
     }
 
     isRollingRef.current = true;
+    const rollToken = `roll-${currentActive.id}-${currentTurnNum}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    activeRollTokenRef.current = rollToken;
     takeSnapshot();
 
     try {
-      // 1. Enter rolling animation state and lock player identity by ID
+      // 1. Clear any stale currentValue, enter rolling animation state, and lock roller identity
       const rollingDiceState: DiceState = {
         ...currentDice,
+        currentValue: null,
+        hasRolledThisTurn: false,
         isRolling: true,
         rollingPlayerId: currentActive.id,
         turnPhase: 'rolling',
@@ -2451,23 +2632,17 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
       });
       soundEffects.playDiceRoll();
 
-      // 2. High-entropy cryptographically secure random number generator (1 to 6)
-      const randomBuffer = new Uint32Array(1);
-      if (typeof window !== 'undefined' && window.crypto && window.crypto.getRandomValues) {
-        window.crypto.getRandomValues(randomBuffer);
-      } else {
-        randomBuffer[0] = Math.floor(Math.random() * 0xFFFFFFFF);
-      }
-      const rollValue = (randomBuffer[0] % 6) + 1;
+      // 2. Fresh unbiased random number generator (1 to 6) for every single roll
+      const rollValue = rollDieValue();
 
       // 3. Animation duration delay (850ms) to allow dice roll animation to play out
       await new Promise(resolve => setTimeout(resolve, 850));
 
-      if (settingsRef.current.status !== 'active' || !diceStateRef.current.isRolling) {
-        return diceStateRef.current.currentValue || rollValue;
+      if (settingsRef.current.status !== 'active' || activeRollTokenRef.current !== rollToken) {
+        return diceStateRef.current.currentValue ?? rollValue;
       }
 
-      const latestDice = diceStateRef.current;
+      const latestDice = getLocalState<DiceState>('pt_dice', diceStateRef.current) || diceStateRef.current;
       const latestLogs = logsRef.current;
 
       const newLog: DiceRollLog = {
@@ -2501,7 +2676,9 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
         hasRolledThisTurn: true,
         turnPhase: 'claim_pending',
         pendingClaims: [
-          ...(latestDice.pendingClaims || []).filter(c => c.id !== pendingClaim.id),
+          ...(latestDice.pendingClaims || []).filter(
+            c => !(c.playerId === currentActive.id && c.turn === currentTurnNum)
+          ),
           pendingClaim,
         ],
         history: [newLog, ...(latestDice.history || [])].slice(0, 50),
@@ -2542,12 +2719,15 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
       soundEffects.playDiceLand();
       return rollValue;
     } finally {
+      if (activeRollTokenRef.current === rollToken) {
+        activeRollTokenRef.current = null;
+      }
       isRollingRef.current = false;
     }
   };
 
   const nextTurn = () => {
-    const currentPlayers = playersRef.current;
+    const currentPlayers = getLocalState<Player[]>('pt_players', playersRef.current) || playersRef.current;
     const currentSettings = getLocalState<GameSettings>('pt_settings', settingsRef.current) || settingsRef.current;
     const currentDice = getLocalState<DiceState>('pt_dice', diceStateRef.current) || diceStateRef.current;
     const currentDeviceId = devicePlayerIdRef.current;
@@ -2558,8 +2738,9 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (isRollingRef.current || currentDice.isRolling) return;
 
     const currentOwnerId = currentSettings.activePlayerId || currentPlayers[0]?.id;
-    const activeClaim = (currentDice.pendingClaims || []).find(c => c.playerId === currentOwnerId);
-    // The active player must roll (or already own a pending claim) before passing.
+    const currentTurnNum = currentSettings.currentTurn || 1;
+    const activeClaim = getCurrentTurnPendingClaim(currentDice, currentOwnerId, currentTurnNum);
+    // The active player must roll on this turn before passing.
     if (!currentDice.hasRolledThisTurn && !activeClaim) return;
 
     // Prevent other player devices from skipping the active player's turn.
@@ -2610,6 +2791,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
     saveLocalState('pt_settings', updatedSettings);
     saveLocalState('pt_dice', updatedDiceState);
     saveLocalState('pt_logs', updatedLogs);
+    setActivePolicySelectionState(null);
 
     broadcastGameEvent({
       type: 'TURN_CHANGED',
@@ -2626,7 +2808,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   const setActiveTurnPlayer = (playerId: string) => {
-    const currentPlayers = playersRef.current;
+    const currentPlayers = getLocalState<Player[]>('pt_players', playersRef.current) || playersRef.current;
     const currentSettings = getLocalState<GameSettings>('pt_settings', settingsRef.current) || settingsRef.current;
     const currentDice = getLocalState<DiceState>('pt_dice', diceStateRef.current) || diceStateRef.current;
     const currentDeviceId = devicePlayerIdRef.current;
@@ -2641,11 +2823,15 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const target = currentPlayers.find(p => p.id === playerId);
     if (!target) return;
     takeSnapshot();
-    const turnNum = currentSettings.currentTurn || 1;
+    const nextTurnNum =
+      target.id !== currentActiveId
+        ? (currentSettings.currentTurn || 1) + 1
+        : (currentSettings.currentTurn || 1);
 
     const updatedSettings: GameSettings = {
       ...currentSettings,
       activePlayerId: target.id,
+      currentTurn: nextTurnNum,
     };
 
     const updatedDiceState: DiceState = {
@@ -2679,12 +2865,15 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
     saveLocalState('pt_settings', updatedSettings);
     saveLocalState('pt_dice', updatedDiceState);
     saveLocalState('pt_logs', updatedLogs);
+    if (target.id !== currentActiveId) {
+      setActivePolicySelectionState(null);
+    }
 
     broadcastGameEvent({
       type: 'TURN_CHANGED',
       payload: {
         activePlayerId: target.id,
-        currentTurn: turnNum,
+        currentTurn: nextTurnNum,
         currentRound: currentSettings.currentRound,
         diceState: updatedDiceState,
         logs: updatedLogs,
@@ -2699,7 +2888,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const skipPendingClaim = (claimId?: string) => {
     const currentSettings = getLocalState<GameSettings>('pt_settings', settingsRef.current) || settingsRef.current;
     const currentDice = getLocalState<DiceState>('pt_dice', diceStateRef.current) || diceStateRef.current;
-    const currentPlayers = playersRef.current;
+    const currentPlayers = getLocalState<Player[]>('pt_players', playersRef.current) || playersRef.current;
     const currentDeviceId = devicePlayerIdRef.current;
 
     if (currentDice.isRolling || isRollingRef.current) return;
@@ -2715,7 +2904,8 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     takeSnapshot();
     const remainingClaims = queue.filter(c => c.id !== claim.id);
-    const isActiveClaim = claim.playerId === activeId && (
+    const currentTurnNum = currentSettings.currentTurn || 1;
+    const isActiveClaim = claim.playerId === activeId && claim.turn === currentTurnNum && (
       currentDice.hasRolledThisTurn ||
       currentDice.lastRolledByPlayerId === claim.playerId
     );
@@ -2751,6 +2941,9 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setLogsState(updatedLogs);
     saveLocalState('pt_dice', updatedDiceState);
     saveLocalState('pt_logs', updatedLogs);
+    if (activePolicySelection && activePolicySelection.claimId === claim.id) {
+      setActivePolicySelectionState(null);
+    }
     broadcastGameEvent({
       type: 'STATE_SYNC',
       payload: { diceState: updatedDiceState, logs: updatedLogs }
@@ -2781,19 +2974,61 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const data = JSON.parse(jsonStr);
       if (!data.players || !data.territories) return false;
       takeSnapshot();
-      if (data.players) setPlayersState(data.players);
-      if (data.territories) setTerritoriesState(data.territories);
-      if (data.policyCards) setPolicyCardsState(data.policyCards);
+      isRollingRef.current = false;
+      activeRollTokenRef.current = null;
+      if (data.players) {
+        playersRef.current = data.players;
+        setPlayersState(data.players);
+        saveLocalState('pt_players', data.players);
+      }
+      if (data.territories) {
+        territoriesRef.current = data.territories;
+        setTerritoriesState(data.territories);
+        saveLocalState('pt_territories', data.territories);
+      }
+      if (data.policyCards) {
+        policyCardsRef.current = data.policyCards;
+        setPolicyCardsState(data.policyCards);
+        saveLocalState('pt_policy_cards', data.policyCards);
+      }
       if (data.crisisCards) {
         crisisCardsRef.current = data.crisisCards;
         setCrisisCardsState(data.crisisCards);
+        saveLocalState('pt_crisis_cards', data.crisisCards);
       }
-      if (data.missionCards) setMissionCardsState(data.missionCards);
-      if (data.opportunityCards) setOpportunityCardsState(data.opportunityCards);
-      if (data.logs) setLogsState(data.logs);
-      if (data.settings) setSettingsState(data.settings);
-      if (data.economyConfig) setEconomyConfigState(data.economyConfig);
-      if (data.diceState) setDiceState(data.diceState);
+      if (data.missionCards) {
+        setMissionCardsState(data.missionCards);
+        saveLocalState('pt_mission_cards', data.missionCards);
+      }
+      if (data.opportunityCards) {
+        setOpportunityCardsState(data.opportunityCards);
+        saveLocalState('pt_opp_cards', data.opportunityCards);
+      }
+      if (data.logs) {
+        logsRef.current = data.logs;
+        setLogsState(data.logs);
+        saveLocalState('pt_logs', data.logs);
+      }
+      if (data.settings) {
+        settingsRef.current = data.settings;
+        setSettingsState(data.settings);
+        saveLocalState('pt_settings', data.settings);
+      }
+      if (data.economyConfig) {
+        economyConfigRef.current = data.economyConfig;
+        setEconomyConfigState(data.economyConfig);
+        saveLocalState('pt_economy', data.economyConfig);
+      }
+      if (data.diceState) {
+        const sanitizedDice: DiceState = {
+          ...data.diceState,
+          isRolling: false,
+          rollingPlayerId: null,
+        };
+        diceStateRef.current = sanitizedDice;
+        setDiceState(sanitizedDice);
+        saveLocalState('pt_dice', sanitizedDice);
+      }
       addLog('game_control', 'Imported game state from backup file.');
       return true;
     } catch (e) {
@@ -2819,6 +3054,9 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
       undoAvailable: undoHistory.length > 0,
 
       // Turn & Dice
+      activePolicySelection,
+      setActivePolicySelection,
+      clearActivePolicySelection,
       activePlayer,
       claimTurnPlayer,
       pendingClaims,

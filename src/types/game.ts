@@ -204,6 +204,13 @@ export interface PendingClaim {
   createdAt: string;
 }
 
+export interface ActivePolicySelection {
+  cardCode: string;
+  rollerId: string | null;
+  claimId: string | null;
+  playerId: string | null;
+}
+
 export interface DiceState {
   currentValue: number | null; // Last roll value (1-6)
   isRolling: boolean;
@@ -278,6 +285,7 @@ export interface EconomyConfig {
 
 export interface IncomeDistributionSummary {
   round: number;
+  intervalSeconds?: number;
   distributions: {
     playerId: string;
     playerName: string;

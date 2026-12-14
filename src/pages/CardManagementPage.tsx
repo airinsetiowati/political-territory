@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { useGame } from '../context/GameContext';
 import { TerritoryCategory } from '../types/game';
+import { formatEconomicInterval } from '../utils/incomeFormat';
 
 export const CardManagementPage: React.FC = () => {
   const { 
@@ -21,6 +22,7 @@ export const CardManagementPage: React.FC = () => {
     crisisCards, 
     missionCards, 
     opportunityCards, 
+    settings,
     updatePolicyCard, 
     updateCrisisCard, 
     updateMissionCard, 
@@ -30,6 +32,8 @@ export const CardManagementPage: React.FC = () => {
     economyConfig, 
     updateEconomyConfig 
   } = useGame();
+
+  const intervalLabel = formatEconomicInterval(settings.economicIntervalSeconds);
 
   const [activeTab, setActiveTab] = useState<'policy' | 'crisis' | 'mission' | 'opportunity' | 'economy'>('policy');
   const [searchQuery, setSearchQuery] = useState('');
@@ -577,7 +581,7 @@ export const CardManagementPage: React.FC = () => {
                   </div>
 
                   <div className="bg-[#F8F5EC] p-2 rounded-xl border border-[#EAE9E3] text-center">
-                    <span className="text-[10px] text-[#253451]/60 block">Rec. GB/cy</span>
+                    <span className="text-[10px] text-[#253451]/60 block">Rec. GB / {intervalLabel}</span>
                     <input
                       type="number"
                       defaultValue={card.recurringGB}
@@ -648,7 +652,7 @@ export const CardManagementPage: React.FC = () => {
                     </div>
 
                     <div className="flex justify-between items-center">
-                      <span className="text-[#253451]/60">Income/Siklus:</span>
+                      <span className="text-[#253451]/60">Income / {intervalLabel}:</span>
                       <input
                         type="number"
                         value={cfg.baseIncome}

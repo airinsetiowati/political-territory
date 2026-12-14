@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { 
   X, 
   Coins, 
@@ -16,6 +16,9 @@ import { Territory, PolicyCard } from '../types/game';
 import { CategoryLogo } from './CategoryLogo';
 import { PlayerLogo } from './PlayerLogo';
 import { getCardAsset, POLICY_CARD_BACK } from '../utils/cardAssets';
+import { TerritoryClaimIncomeInfo } from './TerritoryClaimIncomeInfo';
+import { formatEconomicInterval } from '../utils/incomeFormat';
+import { resolveClaimForAction } from '../utils/dice';
 
 export const TerritoryDetailModal: React.FC = () => {
   const { 
@@ -28,10 +31,12 @@ export const TerritoryDetailModal: React.FC = () => {
     activePlayer,
     claimTurnPlayer,
     activePendingClaim,
+    pendingClaims,
     diceState,
     devicePlayerId,
     claimTerritory, 
     revokeTerritoryClaim,
+    calculatePlayerIncome,
     economyConfig,
     settings 
   } = useGame();
@@ -45,15 +50,26 @@ export const TerritoryDetailModal: React.FC = () => {
   const [selectedPlayerId, setSelectedPlayerId] = useState(defaultPlayerId);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
+  const autoCloseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
+    if (autoCloseTimerRef.current) {
+      clearTimeout(autoCloseTimerRef.current);
+      autoCloseTimerRef.current = null;
+    }
     if (activeModal === 'TERRITORY_DETAIL') {
-      setSelectedPlayerId(activeModalData?.playerId || rollerId || activePlayer?.id || players[0]?.id || '');
-      setInputCode('');
+      setSelectedPlayerId(rollerId || activeModalData?.playerId || activePlayer?.id || players[0]?.id || '');
+      setInputCode(typeof activeModalData?.cardCode === 'string' ? activeModalData.cardCode : '');
       setErrorMessage(null);
       setSuccessMessage(null);
     }
-  }, [activeModal, activeModalData?.territoryId, activeModalData?.playerId, activeModalData?.rollerId, rollerId, activePlayer?.id]);
+    return () => {
+      if (autoCloseTimerRef.current) {
+        clearTimeout(autoCloseTimerRef.current);
+        autoCloseTimerRef.current = null;
+      }
+    };
+  }, [activeModal, activeModalData?.territoryId, activeModalData?.playerId, activeModalData?.rollerId, activeModalData?.cardCode, rollerId, activePlayer?.id]);
 
   if (activeModal !== 'TERRITORY_DETAIL' || !activeModalData?.territoryId) return null;
 
@@ -62,16 +78,28 @@ export const TerritoryDetailModal: React.FC = () => {
 
   const hasRolled = Boolean(rollerId);
   const rollerPlayer = players.find(p => p.id === rollerId);
-  const effectivePlayerId = selectedPlayerId || rollerId || activePlayer?.id || players[0]?.id || '';
+  // Claimed territory always belongs strictly to the active claiming player
+  const effectivePlayerId = rollerId || activeModalData?.playerId || activePlayer?.id || players[0]?.id || '';
   const owner = territory.ownerId ? players.find(p => p.id === territory.ownerId) : null;
   const selectedPlayer = players.find(p => p.id === effectivePlayerId) || players[0];
   const isDeviceAllowed = devicePlayerId === 'all' || devicePlayerId === rollerId;
-  const claimDiceValue = activePendingClaim?.diceValue ?? diceState.currentValue;
+  const targetedClaim = hasRolled && rollerId
+    ? (resolveClaimForAction(
+        pendingClaims,
+        settings.currentTurn || 1,
+        activePlayer?.id,
+        rollerId,
+        activeModalData?.claimId
+      ) || activePendingClaim)
+    : null;
+  const claimDiceValue = targetedClaim?.diceValue ?? (hasRolled ? diceState.currentValue : null);
   const catConfig = economyConfig[territory.category] || {
     basePoints: territory.basePoints,
     claimCost: territory.claimCost,
     baseIncome: territory.baseIncome
   };
+  const intervalLabel = formatEconomicInterval(settings.economicIntervalSeconds);
+  const selectedPlayerIncome = selectedPlayer ? calculatePlayerIncome(selectedPlayer).totalIncome : undefined;
 
   // Find all compatible policy cards for this territory:
   // 1. Direct category cards (e.g. WTR cards for Water, AGR cards for Agriculture)
@@ -162,10 +190,11 @@ export const TerritoryDetailModal: React.FC = () => {
       return;
     }
 
-    const res = claimTerritory(effectivePlayerId, territory.id, inputCode, rollerId);
+    const res = claimTerritory(effectivePlayerId, territory.id, inputCode, rollerId, targetedClaim?.id);
     if (res.success) {
       setSuccessMessage(res.message);
-      setTimeout(() => {
+      autoCloseTimerRef.current = setTimeout(() => {
+        autoCloseTimerRef.current = null;
         closeModal();
       }, 1400);
     } else {
@@ -271,10 +300,13 @@ export const TerritoryDetailModal: React.FC = () => {
           <div className="bg-[#F8F5EC] border border-[#EAE9E3] rounded-2xl p-3 text-center">
             <div className="flex items-center justify-center gap-1 text-[#253451]/60 text-[10px] uppercase font-extrabold tracking-wider mb-1">
               <TrendingUp className="w-3.5 h-3.5 text-[#73B77A]" />
-              <span>Income / Siklus</span>
+              <span>Income / {intervalLabel}</span>
             </div>
             <div className="text-xl font-bold font-mono text-[#73B77A]">
               +{catConfig.baseIncome} <span className="text-xs font-normal text-[#253451]/60">GB</span>
+            </div>
+            <div className="text-[10px] font-bold text-[#253451]/55 mt-0.5">
+              Setiap {intervalLabel}
             </div>
           </div>
         </div>
@@ -312,11 +344,11 @@ export const TerritoryDetailModal: React.FC = () => {
               </span>
             </div>
 
-            {/* Step 1: Select Player */}
+            {/* Step 1: Claiming Player (Locked to active claiming player) */}
             <div>
               <div className="flex items-center justify-between mb-1.5 gap-2 flex-wrap">
                 <label className="text-[11px] font-extrabold text-[#253451]/70">
-                  1. Pemilik Wilayah yang Akan Klaim (bisa pemain mana saja):
+                  1. Pemain Penerima Wilayah (Giliran Aktif):
                 </label>
                 {selectedPlayer && (
                   <span className={`text-[11px] font-mono font-extrabold ${hasEnoughGB ? 'text-[#73B77A]' : 'text-red-500'}`}>
@@ -326,7 +358,7 @@ export const TerritoryDetailModal: React.FC = () => {
               </div>
               {rollerId ? (
                 <div className="mb-2 px-3 py-1.5 rounded-xl bg-amber-50 border border-amber-200 text-[11px] font-bold text-amber-900">
-                  🎲 Hak klaim dari <strong>{rollerPlayer?.name}</strong> (Dadu: {claimDiceValue ?? '-'}). Biaya klaim dibayar oleh pemain yang dipilih.
+                  🎲 Hak klaim aktif milik <strong>{rollerPlayer?.name}</strong> (Dadu: {claimDiceValue ?? '-'}). Wilayah akan menjadi milik {rollerPlayer?.name}.
                 </div>
               ) : (
                 <div className="mb-2 px-3 py-1.5 rounded-xl bg-amber-50 border border-amber-200 text-[11px] font-bold text-amber-900">
@@ -338,39 +370,24 @@ export const TerritoryDetailModal: React.FC = () => {
                   Perangkat ini sedang berperan sebagai pemain lain. Hanya {rollerPlayer?.name} atau Meja Bersama yang dapat mengeksekusi klaim.
                 </div>
               )}
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                {players.map(p => {
-                  const hasGb = p.budget >= catConfig.claimCost;
-                  const isSelected = effectivePlayerId === p.id;
-                  return (
-                    <button
-                      key={p.id}
-                      type="button"
-                      onClick={() => setSelectedPlayerId(p.id)}
-                      className={`p-2.5 rounded-xl border text-xs font-bold flex flex-col justify-between transition text-left ${
-                        isSelected
-                          ? 'bg-[#253451] text-white border-[#253451] shadow-xs'
-                          : 'bg-[#F8F5EC] border-[#EAE9E3] text-[#253451] hover:bg-[#EAE9E3]'
-                      }`}
-                    >
-                      <div className="flex items-center gap-1.5 truncate mb-1">
-                        <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${
-                          p.color === 'red' ? 'bg-[#EF4444]' :
-                          p.color === 'blue' ? 'bg-[#3B82F6]' :
-                          p.color === 'green' ? 'bg-[#10B981]' : 'bg-[#F59E0B]'
-                        }`} />
-                        <span className="truncate">{p.name}</span>
-                      </div>
-                      <div className="flex items-center justify-between font-mono text-[10px]">
-                        <span>{p.budget} GB</span>
-                        <span className={hasGb ? (isSelected ? 'text-emerald-300' : 'text-emerald-600') : 'text-red-400'}>
-                          {hasGb ? '✓ Siap' : '✕ Kurang'}
-                        </span>
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
+              {selectedPlayer && (
+                <div className="p-2.5 rounded-xl border bg-[#253451] text-white border-[#253451] shadow-xs text-xs font-bold flex items-center justify-between">
+                  <div className="flex items-center gap-2 truncate">
+                    <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${
+                      selectedPlayer.color === 'red' ? 'bg-[#EF4444]' :
+                      selectedPlayer.color === 'blue' ? 'bg-[#3B82F6]' :
+                      selectedPlayer.color === 'green' ? 'bg-[#10B981]' : 'bg-[#F59E0B]'
+                    }`} />
+                    <span className="truncate">{selectedPlayer.name}</span>
+                  </div>
+                  <div className="flex items-center gap-2 font-mono text-[10px]">
+                    <span>{selectedPlayer.budget} GB</span>
+                    <span className={hasEnoughGB ? 'text-emerald-300' : 'text-red-300'}>
+                      {hasEnoughGB ? '✓ Siap' : '✕ Kurang'}
+                    </span>
+                  </div>
+                </div>
+              )}
             </div>
 
             {/* Step 2: Compatible Policy Cards Gallery */}
@@ -543,6 +560,15 @@ export const TerritoryDetailModal: React.FC = () => {
               </div>
             )}
 
+            {/* Pre-Claim Territory Income Information */}
+            <TerritoryClaimIncomeInfo
+              territory={territory}
+              economyConfig={economyConfig}
+              economicIntervalSeconds={settings.economicIntervalSeconds}
+              selectedPlayer={selectedPlayer}
+              selectedPlayerCurrentIncome={selectedPlayerIncome}
+            />
+
             {errorMessage && (
               <div className="p-3 bg-red-50 border border-red-200 rounded-xl text-xs text-red-700 flex items-center gap-2 font-medium">
                 <AlertTriangle className="w-4 h-4 shrink-0 text-red-500" />
@@ -568,12 +594,25 @@ export const TerritoryDetailModal: React.FC = () => {
             >
               <Flag className="w-4 h-4 text-[#F4CE70]" />
               <span>
-                {isReadyToClaim 
-                  ? `Konfirmasi & Bayar ${catConfig.claimCost} GB (${selectedPlayer.name})`
-                  : `Lengkapi Validasi untuk Klaim (${catConfig.claimCost} GB)`
-                }
+                {!hasRolled
+                  ? `Roll Dice Terlebih Dahulu (${activePlayer?.name})`
+                  : !isDeviceAllowed
+                    ? `Menunggu ${rollerPlayer?.name}`
+                    : isReadyToClaim
+                      ? `Konfirmasi Klaim & Bayar ${catConfig.claimCost} GB (${selectedPlayer.name})`
+                      : `Lengkapi Validasi untuk Klaim (${catConfig.claimCost} GB)`}
               </span>
             </button>
+
+            {activeModalData?.fromPolicySelection && !successMessage && (
+              <button
+                type="button"
+                onClick={closeModal}
+                className="w-full py-2.5 rounded-xl bg-[#F8F5EC] hover:bg-[#EAE9E3] text-[#253451] border border-[#EAE9E3] text-xs font-bold transition"
+              >
+                ← Pilih Wilayah Lain di Peta
+              </button>
+            )}
           </form>
         )}
 
@@ -583,6 +622,15 @@ export const TerritoryDetailModal: React.FC = () => {
             <div className="text-xs font-extrabold uppercase tracking-wider text-[#253451]/70">
               Aksi Game Master / Host:
             </div>
+
+            {/* Pre-Claim Territory Income Information */}
+            <TerritoryClaimIncomeInfo
+              territory={territory}
+              economyConfig={economyConfig}
+              economicIntervalSeconds={settings.economicIntervalSeconds}
+              selectedPlayer={selectedPlayer}
+              selectedPlayerCurrentIncome={selectedPlayerIncome}
+            />
 
             {errorMessage && (
               <div className="p-3 bg-red-50 border border-red-200 rounded-xl text-xs text-red-700 flex items-center gap-2">

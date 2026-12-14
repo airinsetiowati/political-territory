@@ -14,13 +14,13 @@ import {
 import { useGame } from '../context/GameContext';
 import { PlayerLogo } from './PlayerLogo';
 import { PlayerColor } from '../types/game';
+import { getCurrentTurnPendingClaim } from '../utils/dice';
 
 export const DiceSection: React.FC = () => {
   const {
     settings,
     players,
     activePlayer,
-    pendingClaims,
     isTurnLocked,
     devicePlayerId,
     setDevicePlayerId,
@@ -28,7 +28,6 @@ export const DiceSection: React.FC = () => {
     rollDice,
     nextTurn,
     setActiveTurnPlayer,
-    skipPendingClaim,
     openModal
   } = useGame();
 
@@ -36,10 +35,11 @@ export const DiceSection: React.FC = () => {
   const [isLandedPop, setIsLandedPop] = useState(false);
   const [isSubmittingRoll, setIsSubmittingRoll] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [showFullHistory, setShowFullHistory] = useState(false);
+  const [isHistoryOpen, setIsHistoryOpen] = useState(true);
 
   useEffect(() => {
     if (diceState.isRolling) {
+      setDisplayValue(Math.floor(Math.random() * 6) + 1);
       const interval = setInterval(() => {
         setDisplayValue(Math.floor(Math.random() * 6) + 1);
       }, 70);
@@ -66,10 +66,19 @@ export const DiceSection: React.FC = () => {
       : null) ||
     activePlayer;
 
-  const activePlayerClaim = pendingClaims.find(c => c.playerId === activePlayer?.id) || null;
+  const currentTurnNumber = settings.currentTurn || 1;
+  const activePlayerClaim = getCurrentTurnPendingClaim(
+    diceState,
+    activePlayer?.id,
+    currentTurnNumber
+  );
   const hasActiveClaim = Boolean(activePlayerClaim) ||
-    Boolean(diceState.hasRolledThisTurn && diceState.lastRolledByPlayerId === activePlayer?.id);
-  const activeDiceValue = activePlayerClaim?.diceValue ?? diceState.currentValue;
+    Boolean(
+      diceState.hasRolledThisTurn &&
+      diceState.lastRolledByPlayerId === activePlayer?.id &&
+      (diceState.lastRolledAtTurn == null || diceState.lastRolledAtTurn === currentTurnNumber)
+    );
+  const activeDiceValue = activePlayerClaim?.diceValue ?? (hasActiveClaim ? diceState.currentValue : null);
 
   const isAllDevices = devicePlayerId === 'all';
   const isMyTurn = isAllDevices || devicePlayerId === turnOwnerPlayer?.id;
@@ -100,7 +109,11 @@ export const DiceSection: React.FC = () => {
   const handleClaimClick = () => {
     if (!isMyTurn || !turnOwnerPlayer || !hasActiveClaim) return;
     setErrorMessage(null);
-    openModal('QUICK_CARD_ENTRY', { playerId: turnOwnerPlayer.id, rollerId: turnOwnerPlayer.id });
+    openModal('QUICK_CARD_ENTRY', {
+      playerId: turnOwnerPlayer.id,
+      rollerId: turnOwnerPlayer.id,
+      claimId: activePlayerClaim?.id,
+    });
   };
 
   const handleNextTurnClick = () => {
@@ -150,9 +163,9 @@ export const DiceSection: React.FC = () => {
               {activePips.includes(idx) && (
                 <span
                   className={`w-2.5 h-2.5 sm:w-3 sm:h-3 rounded-full ${
-                    diceState.currentValue !== null && !diceState.isRolling
+                    val !== null && !diceState.isRolling
                       ? 'bg-[#253451] shadow-[inset_0_1px_1.5px_rgba(0,0,0,0.6)]'
-                      : 'bg-[#253451]/80'
+                      : 'bg-[#253451]/35'
                   }`}
                 />
               )}
@@ -164,12 +177,11 @@ export const DiceSection: React.FC = () => {
   };
 
   const history = diceState.history || [];
-  const recentRolls = history.slice(0, 4);
 
   return (
     <section
       id="dice-section"
-      className="bg-white rounded-3xl border border-[#EAE9E3] shadow-soft-sm p-3.5 sm:p-4 flex flex-col gap-3"
+      className="bg-white rounded-3xl border border-[#EAE9E3] shadow-soft-sm p-3 sm:p-3.5 flex flex-col gap-2.5"
     >
       {/* Compact Header: Title + Active Turn Pill + Device Role */}
       <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-[#EAE9E3]">
@@ -236,7 +248,7 @@ export const DiceSection: React.FC = () => {
       <div className="bg-[#F8F5EC] border border-[#EAE9E3] rounded-2xl p-3 flex flex-col sm:flex-row items-center justify-between gap-3">
         <div className="flex items-center gap-3.5">
           <div className="shrink-0">
-            {renderDiceFace(displayValue)}
+            {renderDiceFace(diceState.isRolling ? displayValue : activeDiceValue)}
           </div>
 
           <div className="space-y-0.5">
@@ -354,127 +366,73 @@ export const DiceSection: React.FC = () => {
         </div>
       )}
 
-      {/* Pending claim rights survive turn changes and can be resolved later */}
-      {pendingClaims.length > 0 && (
-        <div className="space-y-1.5 bg-amber-50/60 border border-amber-200 rounded-2xl p-2.5">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-[10px] font-extrabold uppercase tracking-wider text-amber-900 flex items-center gap-1">
-              <Flag className="w-3 h-3" />
-              Hak Klaim Dadu Tersimpan ({pendingClaims.length})
+      {/* Dedicated Dice History Panel */}
+      <div className="bg-[#F8F5EC]/80 border border-[#EAE9E3] rounded-2xl p-2.5 flex flex-col gap-2">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <div className="w-5 h-5 rounded-lg bg-white border border-[#EAE9E3] flex items-center justify-center shrink-0">
+              <History className="w-3 h-3 text-[#253451]/70" />
+            </div>
+            <span className="text-[11px] font-display font-black uppercase tracking-wider text-[#253451] truncate">
+              Riwayat Dadu
             </span>
-            <span className="text-[9px] font-bold text-amber-800/70">
-              Tetap berlaku setelah giliran berganti
-            </span>
-          </div>
-          <div className="space-y-1.5">
-            {pendingClaims.map(claim => {
-              const claimPlayer = players.find(p => p.id === claim.playerId);
-              const claimStyle = getPawnColorStyle(claimPlayer?.color);
-              const canManageClaim = isAllDevices || devicePlayerId === claim.playerId;
-              const isCurrentClaim = claim.playerId === activePlayer?.id;
-              return (
-                <div
-                  key={claim.id}
-                  className={`flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl border bg-white ${claimStyle.border}`}
-                >
-                  <div className="flex items-center gap-1.5 min-w-0">
-                    <span className={`w-2 h-2 rounded-full ${claimStyle.dotColor} shrink-0`} />
-                    <span className="font-bold text-[11px] text-[#253451] truncate">
-                      {claimPlayer?.name || claim.playerId}
-                    </span>
-                    <span className="font-mono text-[10px] font-black text-[#253451] bg-[#F8F5EC] border border-[#EAE9E3] rounded px-1.5 py-0.5">
-                      🎲 {claim.diceValue}
-                    </span>
-                    <span className="text-[9px] font-mono text-[#253451]/50">
-                      G#{claim.turn} • R#{claim.round}
-                    </span>
-                    {isCurrentClaim && (
-                      <span className="text-[8px] font-extrabold uppercase px-1.5 py-0.5 rounded-full bg-emerald-100 text-emerald-700 border border-emerald-200">
-                        Giliran Ini
-                      </span>
-                    )}
-                  </div>
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => openModal('QUICK_CARD_ENTRY', { playerId: claim.playerId, rollerId: claim.playerId })}
-                      disabled={!canManageClaim}
-                      className="px-2.5 py-1 rounded-lg bg-[#253451] hover:bg-[#1C273D] text-[#F4CE70] text-[10px] font-extrabold transition disabled:opacity-40 disabled:cursor-not-allowed"
-                      title={canManageClaim ? `Klaim dengan dadu ${claimPlayer?.name || claim.playerId}` : `Hanya perangkat ${claimPlayer?.name || claim.playerId} atau Meja Bersama`}
-                    >
-                      Klaim
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => skipPendingClaim(claim.id)}
-                      disabled={!canManageClaim}
-                      className="px-2.5 py-1 rounded-lg bg-white hover:bg-red-50 text-red-600 border border-red-200 text-[10px] font-extrabold transition disabled:opacity-40 disabled:cursor-not-allowed"
-                      title="Lewati hak klaim ini"
-                    >
-                      Lewati
-                    </button>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-      )}
-
-      {/* Compact Recent Rolls Strip */}
-      <div className="space-y-1.5 pt-1 border-t border-[#EAE9E3]">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-1.5">
-            <History className="w-3 h-3 text-[#253451]/60" />
-            <span className="text-[10px] font-extrabold uppercase tracking-wider text-[#253451]/70">
-              Riwayat Dadu ({history.length})
+            <span className="text-[10px] font-mono font-extrabold px-1.5 py-0.5 rounded-full bg-white border border-[#EAE9E3] text-[#253451]/75 shrink-0">
+              {history.length}
             </span>
           </div>
 
-          {history.length > 4 && (
-            <button
-              type="button"
-              onClick={() => setShowFullHistory(!showFullHistory)}
-              className="text-[10px] font-extrabold text-[#253451]/70 hover:text-[#253451] flex items-center gap-0.5"
-            >
-              <span>{showFullHistory ? 'Tutup' : 'Semua'}</span>
-              {showFullHistory ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={() => setIsHistoryOpen(prev => !prev)}
+            aria-expanded={isHistoryOpen}
+            className="px-2.5 py-1 rounded-xl bg-white hover:bg-[#EAE9E3]/60 border border-[#EAE9E3] text-[10px] font-extrabold text-[#253451] transition flex items-center gap-1 shrink-0 cursor-pointer"
+            title={isHistoryOpen ? 'Sembunyikan panel riwayat dadu' : 'Tampilkan panel riwayat dadu'}
+          >
+            <span>{isHistoryOpen ? 'Tutup' : 'Buka'}</span>
+            {isHistoryOpen ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
+          </button>
         </div>
 
-        {history.length === 0 ? (
-          <div className="text-center py-2 bg-[#F8F5EC] rounded-xl border border-[#EAE9E3] text-[11px] text-[#253451]/50 font-medium">
-            Belum ada lemparan dadu pada sesi ini.
-          </div>
-        ) : (
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
-            {(showFullHistory ? history : recentRolls).map(item => {
-              const pStyle = getPawnColorStyle(item.playerColor);
-              return (
-                <div
-                  key={item.id}
-                  className={`px-2 py-1.5 rounded-xl border ${pStyle.bg} ${pStyle.border} flex items-center justify-between gap-1.5`}
-                >
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-1 truncate">
-                      <span className={`w-1.5 h-1.5 rounded-full ${pStyle.dotColor} shrink-0`} />
-                      <span className="font-bold text-[10px] text-[#253451] truncate">
-                        {item.playerName}
-                      </span>
-                    </div>
-                    <div className="text-[9px] font-mono text-[#253451]/50">
-                      G#{item.turn} • R#{item.round}
-                    </div>
-                  </div>
+        {isHistoryOpen && (
+          history.length === 0 ? (
+            <div className="text-center py-2.5 bg-white/80 rounded-xl border border-[#EAE9E3] text-[11px] text-[#253451]/55 font-medium">
+              Belum ada lemparan dadu pada sesi ini.
+            </div>
+          ) : (
+            <div className="max-h-36 sm:max-h-40 overflow-y-auto pr-0.5">
+              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-3 xl:grid-cols-4 gap-1.5 sm:gap-2">
+                {history.map((item, idx) => {
+                  const pStyle = getPawnColorStyle(item.playerColor);
+                  const rollOrder = history.length - idx;
+                  return (
+                    <div
+                      key={item.id}
+                      className={`px-2.5 py-1.5 rounded-xl border ${pStyle.bg} ${pStyle.border} flex items-center justify-between gap-2 min-w-0 shadow-sm`}
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <span className={`w-2 h-2 rounded-full ${pStyle.dotColor} shrink-0`} />
+                          <span className="font-bold text-[11px] text-[#253451] truncate">
+                            {item.playerName}
+                          </span>
+                        </div>
+                        <div className="text-[9px] font-mono font-semibold text-[#253451]/60 truncate mt-0.5">
+                          #{rollOrder} • Giliran {item.turn}
+                        </div>
+                      </div>
 
-                  <div className="flex items-center justify-center w-6 h-6 rounded-lg bg-white border border-[#EAE9E3] shrink-0 font-mono font-black text-xs text-[#253451]">
-                    {item.value}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
+                      <div
+                        className="flex items-center justify-center w-7 h-7 rounded-lg bg-white border border-[#EAE9E3] shrink-0 font-mono font-black text-xs text-[#253451] shadow-sm"
+                        aria-label={`Hasil dadu ${item.value}`}
+                      >
+                        {item.value}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )
         )}
       </div>
     </section>

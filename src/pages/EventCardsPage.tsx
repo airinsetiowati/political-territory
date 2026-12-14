@@ -8,15 +8,19 @@ import {
   QrCode
 } from 'lucide-react';
 import { useGame } from '../context/GameContext';
+import { formatEconomicInterval } from '../utils/incomeFormat';
 
 export const EventCardsPage: React.FC = () => {
   const { 
     crisisCards, 
     missionCards, 
     opportunityCards, 
+    settings,
     openModal,
     verifyCardCode 
   } = useGame();
+
+  const intervalLabel = formatEconomicInterval(settings.economicIntervalSeconds);
 
   const [activeTab, setActiveTab] = useState<'crisis' | 'mission' | 'opportunity'>('crisis');
   const [filterUsed, setFilterUsed] = useState<'all' | 'available' | 'used'>('all');
@@ -286,7 +290,7 @@ export const EventCardsPage: React.FC = () => {
 
                   <div className="pt-2 border-t border-[#EAE9E3] flex items-center justify-between text-[11px]">
                     <span className="font-mono font-extrabold text-[#73B77A]">
-                      +{card.immediatePoints} VP {card.recurringGB > 0 && `| +${card.recurringGB} GB/cy`}
+                      +{card.immediatePoints} VP {card.recurringGB > 0 && `| +${card.recurringGB} GB / ${intervalLabel}`}
                     </span>
                     <span className="text-[#253451] font-bold flex items-center gap-1 group-hover:translate-x-1 transition">
                       <span>Aktifkan</span>

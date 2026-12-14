@@ -5,12 +5,14 @@ import {
   Search, 
   CheckCircle, 
   AlertTriangle, 
-  Flag,
+  MapPin,
   ArrowRight
 } from 'lucide-react';
 import { useGame } from '../context/GameContext';
 import { PolicyCard } from '../types/game';
 import { getCardAsset, EVENT_CARD_BACK, POLICY_CARD_BACK } from '../utils/cardAssets';
+import { CATEGORY_NAMES } from '../utils/categoryAssets';
+import { resolveClaimForAction } from '../utils/dice';
 
 export const QuickCardEntryModal: React.FC = () => {
   const { 
@@ -23,68 +25,105 @@ export const QuickCardEntryModal: React.FC = () => {
     activePlayer,
     claimTurnPlayer,
     activePendingClaim,
+    pendingClaims,
     diceState,
     devicePlayerId,
-    claimTerritory, 
+    settings,
+    setActivePolicySelection,
     openModal
   } = useGame();
 
   // A saved claim strip can explicitly name its roller; otherwise fall back
   // to the claim associated with the current turn.
   const rollerId = activeModalData?.rollerId || claimTurnPlayer?.id || null;
-  const defaultPlayerId = activeModalData?.playerId || activePlayer?.id || rollerId || players[0]?.id || '';
+  const defaultPlayerId = rollerId || activeModalData?.playerId || activePlayer?.id || players[0]?.id || '';
+  const isEventOnlyMode = activeModalData?.mode === 'event';
 
   const [inputCode, setInputCode] = useState('');
   const [selectedPlayerId, setSelectedPlayerId] = useState(defaultPlayerId);
-  const [selectedTerritoryId, setSelectedTerritoryId] = useState('');
   const [verificationResult, setVerificationResult] = useState<any>(null);
   const [statusMessage, setStatusMessage] = useState<{ type: 'error' | 'success'; text: string } | null>(null);
 
+  const evaluateCode = (rawCode: string) => {
+    const res = verifyCardCode(rawCode);
+    if (res.type === 'not_found') {
+      setVerificationResult(null);
+      setStatusMessage({
+        type: 'error',
+        text: `Kode kartu "${rawCode.trim().toUpperCase()}" tidak ditemukan. Periksa ejaan atau periksa daftar kartu.`
+      });
+      return;
+    }
+
+    if (isEventOnlyMode && res.type === 'policy') {
+      setVerificationResult(null);
+      setStatusMessage({
+        type: 'error',
+        text: 'Event Card Center hanya untuk Crisis, Mission, dan Opportunity Card. Gunakan Input Kartu di Navbar atau tombol Klaim di Dice System untuk Policy Card.'
+      });
+      return;
+    }
+
+    setVerificationResult(res);
+    if (res.type === 'policy') {
+      const pol = res.card as PolicyCard;
+      if (pol.isUsed && !pol.isReusable) {
+        const usedBy = pol.usedByPlayerId ? players.find(p => p.id === pol.usedByPlayerId) : null;
+        setStatusMessage({
+          type: 'error',
+          text: `Kartu Policy "${pol.code}" sudah digunakan${usedBy ? ` oleh ${usedBy.name}` : ''} dan tidak dapat dipakai lagi!`
+        });
+      }
+    }
+  };
+
   useEffect(() => {
     if (activeModal === 'QUICK_CARD_ENTRY') {
-      setSelectedPlayerId(activeModalData?.playerId || activePlayer?.id || rollerId || players[0]?.id || '');
+      setSelectedPlayerId(rollerId || activeModalData?.playerId || activePlayer?.id || players[0]?.id || '');
       const initialCode = typeof activeModalData?.cardCode === 'string' ? activeModalData.cardCode : '';
       setInputCode(initialCode);
       setStatusMessage(null);
 
       if (initialCode.trim()) {
-        const res = verifyCardCode(initialCode);
-        if (res.type === 'not_found') {
-          setVerificationResult(null);
-          setSelectedTerritoryId('');
-          setStatusMessage({
-            type: 'error',
-            text: `Kode kartu "${initialCode.trim().toUpperCase()}" tidak ditemukan. Periksa ejaan atau periksa daftar kartu.`
-          });
-        } else {
-          setVerificationResult(res);
-          if (res.type === 'policy') {
-            const pol = res.card as PolicyCard;
-            if (pol.targetTerritoryId) {
-              setSelectedTerritoryId(pol.targetTerritoryId);
-            } else {
-              const unclaimed = territories.find(t => t.ownerId === null);
-              setSelectedTerritoryId(unclaimed ? unclaimed.id : '');
-            }
-          } else {
-            setSelectedTerritoryId('');
-          }
-        }
+        evaluateCode(initialCode);
       } else {
-        setSelectedTerritoryId('');
         setVerificationResult(null);
       }
     }
-  }, [activeModal, activeModalData?.playerId, activeModalData?.rollerId, activeModalData?.cardCode, rollerId, activePlayer?.id]);
+  }, [activeModal, activeModalData?.playerId, activeModalData?.rollerId, activeModalData?.cardCode, activeModalData?.mode, rollerId, activePlayer?.id]);
 
   if (activeModal !== 'QUICK_CARD_ENTRY') return null;
 
   const hasRolled = Boolean(rollerId);
   const rollerPlayer = players.find(p => p.id === rollerId);
-  const effectivePolicyPlayerId = selectedPlayerId || rollerId || activePlayer?.id || '';
+  // Policy Card claims must always belong strictly to the active claiming player
+  const effectivePolicyPlayerId = rollerId || activePlayer?.id || players[0]?.id || '';
   const effectivePolicyPlayer = players.find(p => p.id === effectivePolicyPlayerId) || activePlayer;
-  const isPolicyDeviceAllowed = devicePlayerId === 'all' || devicePlayerId === rollerId;
-  const claimDiceValue = activePendingClaim?.diceValue ?? diceState.currentValue;
+  const isPolicyDeviceAllowed = devicePlayerId === 'all' || !hasRolled || devicePlayerId === rollerId;
+  const targetedClaim = hasRolled && rollerId
+    ? (resolveClaimForAction(
+        pendingClaims,
+        settings.currentTurn || 1,
+        activePlayer?.id,
+        rollerId,
+        activeModalData?.claimId
+      ) || activePendingClaim)
+    : null;
+  const claimDiceValue = targetedClaim?.diceValue ?? (hasRolled ? diceState.currentValue : null);
+
+  const verifiedPolicyCard = verificationResult?.type === 'policy'
+    ? (verificationResult.card as PolicyCard)
+    : null;
+  const isPolicyCardUsed = verifiedPolicyCard ? (verifiedPolicyCard.isUsed && !verifiedPolicyCard.isReusable) : false;
+  const eligibleTerritories = verifiedPolicyCard
+    ? territories.filter(
+        t =>
+          t.ownerId === null &&
+          (verifiedPolicyCard.isFreeChoice ||
+            verifiedPolicyCard.category === 'free_choice' ||
+            t.category === verifiedPolicyCard.category)
+      )
+    : [];
 
   const handleVerify = (e?: React.FormEvent) => {
     if (e) e.preventDefault();
@@ -93,41 +132,11 @@ export const QuickCardEntryModal: React.FC = () => {
       setStatusMessage({ type: 'error', text: 'Silakan masukkan kode kartu fisik.' });
       return;
     }
-
-    const res = verifyCardCode(inputCode);
-    if (res.type === 'not_found') {
-      setStatusMessage({ 
-        type: 'error', 
-        text: `Kode kartu "${inputCode.trim().toUpperCase()}" tidak ditemukan. Periksa ejaan atau periksa daftar kartu.` 
-      });
-      setVerificationResult(null);
-    } else {
-      setVerificationResult(res);
-      if (res.type === 'policy') {
-        const pol = res.card as PolicyCard;
-        if (pol.targetTerritoryId) {
-          setSelectedTerritoryId(pol.targetTerritoryId);
-        } else {
-          const unclaimed = territories.find(t => t.ownerId === null);
-          if (unclaimed) setSelectedTerritoryId(unclaimed.id);
-        }
-      }
-    }
+    evaluateCode(inputCode);
   };
 
-  const handleClaim = () => {
-    if (!effectivePolicyPlayerId || !selectedTerritoryId || !verificationResult?.card) return;
-    if (diceState.isRolling) {
-      setStatusMessage({ type: 'error', text: 'Animasi dadu sedang berlangsung. Tunggu hingga selesai.' });
-      return;
-    }
-    if (!hasRolled || !rollerId) {
-      setStatusMessage({
-        type: 'error',
-        text: `${activePlayer?.name || 'Pemain aktif'} harus melakukan Roll Dice terlebih dahulu sebelum mengklaim wilayah.`
-      });
-      return;
-    }
+  const handleSelectTerritoryOnMap = () => {
+    if (!verifiedPolicyCard || isPolicyCardUsed || eligibleTerritories.length === 0) return;
     if (!isPolicyDeviceAllowed) {
       setStatusMessage({
         type: 'error',
@@ -135,14 +144,18 @@ export const QuickCardEntryModal: React.FC = () => {
       });
       return;
     }
-    const res = claimTerritory(effectivePolicyPlayerId, selectedTerritoryId, verificationResult.card.code, rollerId);
-    if (res.success) {
-      setStatusMessage({ type: 'success', text: res.message });
-      setTimeout(() => {
-        closeModal();
-      }, 1400);
-    } else {
-      setStatusMessage({ type: 'error', text: res.message });
+
+    setActivePolicySelection({
+      cardCode: verifiedPolicyCard.code,
+      rollerId: rollerId || null,
+      claimId: targetedClaim?.id || null,
+      playerId: effectivePolicyPlayerId || null,
+    });
+    closeModal();
+
+    const mapEl = document.getElementById('map-section');
+    if (mapEl) {
+      mapEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }
   };
 
@@ -157,8 +170,6 @@ export const QuickCardEntryModal: React.FC = () => {
       openModal('OPPORTUNITY_DETAIL', { card: verificationResult.card, playerId: selectedPlayerId });
     }
   };
-
-  const selectedTerritory = territories.find(t => t.id === selectedTerritoryId);
 
   return (
     <div className="fixed inset-0 z-50 bg-[#253451]/60 backdrop-blur-sm flex items-center justify-center p-4 animate-in fade-in duration-200">
@@ -276,109 +287,118 @@ export const QuickCardEntryModal: React.FC = () => {
                   </p>
                 </div>
 
-                {/* Player Selector */}
+                {/* Player Info / Selector */}
                 <div className="pt-3 border-t border-[#EAE9E3]">
-                  <label className="block text-[11px] font-extrabold uppercase tracking-wider text-[#253451]/70 mb-1.5">
-                    {verificationResult.type === 'policy'
-                      ? `Pemilik Wilayah yang Akan Klaim (bisa pemain mana saja):`
-                      : 'Pemain yang Melakukan Aksi:'}
-                  </label>
-                  {verificationResult.type === 'policy' && rollerId && (
-                    <div className="mb-2 px-2.5 py-1 rounded-xl bg-amber-50 border border-amber-200 text-[10px] font-bold text-amber-900">
-                      🎲 Hak klaim dari <strong>{rollerPlayer?.name}</strong> (Dadu: {claimDiceValue ?? '-'}). Biaya klaim dibayar oleh pemain yang dipilih.
+                  {verificationResult.type === 'policy' ? (
+                    <div className="space-y-2">
+                      <div className="text-[11px] font-extrabold uppercase tracking-wider text-[#253451]/70">
+                        Pemain Aktif yang Akan Klaim:
+                      </div>
+                      <div className="p-2.5 rounded-xl bg-white border border-[#253451]/25 flex items-center justify-between text-xs font-bold text-[#253451]">
+                        <div className="flex items-center gap-2">
+                          <span className={`w-2.5 h-2.5 rounded-full ${
+                            effectivePolicyPlayer?.color === 'red' ? 'bg-[#EF4444]' :
+                            effectivePolicyPlayer?.color === 'blue' ? 'bg-[#3B82F6]' :
+                            effectivePolicyPlayer?.color === 'green' ? 'bg-[#10B981]' : 'bg-[#F59E0B]'
+                          }`} />
+                          <span>{effectivePolicyPlayer?.name}</span>
+                          {hasRolled && (
+                            <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-amber-50 border border-amber-200 text-amber-900">
+                              🎲 Dadu: {claimDiceValue ?? '-'}
+                            </span>
+                          )}
+                        </div>
+                        <span className="font-mono text-[11px]">{effectivePolicyPlayer?.budget ?? 0} GB</span>
+                      </div>
+                      {!hasRolled && (
+                        <div className="px-2.5 py-1.5 rounded-xl bg-amber-50 border border-amber-200 text-[10px] font-bold text-amber-900">
+                          🎲 {activePlayer?.name} perlu melakukan <strong>Roll Dice</strong> terlebih dahulu sebelum mengonfirmasi klaim wilayah di peta.
+                        </div>
+                      )}
+                      {hasRolled && !isPolicyDeviceAllowed && (
+                        <div className="px-2.5 py-1.5 rounded-xl bg-red-50 border border-red-200 text-[10px] font-bold text-red-700">
+                          Perangkat ini berperan sebagai pemain lain. Hanya {rollerPlayer?.name} atau Meja Bersama yang dapat melakukan klaim.
+                        </div>
+                      )}
                     </div>
+                  ) : (
+                    <>
+                      <label className="block text-[11px] font-extrabold uppercase tracking-wider text-[#253451]/70 mb-1.5">
+                        Pemain yang Melakukan Aksi:
+                      </label>
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                        {players.map(p => {
+                          const isSelected = selectedPlayerId === p.id;
+                          return (
+                            <button
+                              key={p.id}
+                              type="button"
+                              onClick={() => setSelectedPlayerId(p.id)}
+                              className={`p-2 rounded-xl border text-xs font-bold flex items-center justify-between transition ${
+                                isSelected
+                                  ? 'bg-[#253451] text-white border-[#253451] shadow-xs'
+                                  : 'bg-white border-[#EAE9E3] text-[#253451] hover:bg-[#EAE9E3]'
+                              }`}
+                            >
+                              <div className="flex items-center gap-1.5 truncate">
+                                <span className={`w-2.5 h-2.5 rounded-full ${
+                                  p.color === 'red' ? 'bg-[#EF4444]' :
+                                  p.color === 'blue' ? 'bg-[#3B82F6]' :
+                                  p.color === 'green' ? 'bg-[#10B981]' : 'bg-[#F59E0B]'
+                                }`} />
+                                <span className="truncate">{p.name}</span>
+                              </div>
+                              <span className="font-mono text-[10px]">{p.budget}GB</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </>
                   )}
-                  {verificationResult.type === 'policy' && !hasRolled && (
-                    <div className="mb-2 px-2.5 py-1 rounded-xl bg-amber-50 border border-amber-200 text-[10px] font-bold text-amber-900">
-                      🎲 {activePlayer?.name} harus melempar dadu (Roll Dice) terlebih dahulu sebelum mengklaim wilayah.
-                    </div>
-                  )}
-                  {verificationResult.type === 'policy' && hasRolled && !isPolicyDeviceAllowed && (
-                    <div className="mb-2 px-2.5 py-1 rounded-xl bg-red-50 border border-red-200 text-[10px] font-bold text-red-700">
-                      Perangkat ini berperan sebagai pemain lain. Hanya {rollerPlayer?.name} atau Meja Bersama yang dapat melakukan klaim.
-                    </div>
-                  )}
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                    {players.map(p => {
-                      const isSelected = (verificationResult.type === 'policy' ? effectivePolicyPlayerId : selectedPlayerId) === p.id;
-                      return (
-                        <button
-                          key={p.id}
-                          type="button"
-                          onClick={() => setSelectedPlayerId(p.id)}
-                          className={`p-2 rounded-xl border text-xs font-bold flex items-center justify-between transition ${
-                            isSelected
-                              ? 'bg-[#253451] text-white border-[#253451] shadow-xs'
-                              : 'bg-white border-[#EAE9E3] text-[#253451] hover:bg-[#EAE9E3]'
-                          }`}
-                        >
-                          <div className="flex items-center gap-1.5 truncate">
-                            <span className={`w-2.5 h-2.5 rounded-full ${
-                              p.color === 'red' ? 'bg-[#EF4444]' :
-                              p.color === 'blue' ? 'bg-[#3B82F6]' :
-                              p.color === 'green' ? 'bg-[#10B981]' : 'bg-[#F59E0B]'
-                            }`} />
-                            <span className="truncate">{p.name}</span>
-                          </div>
-                          <span className="font-mono text-[10px]">{p.budget}GB</span>
-                        </button>
-                      );
-                    })}
-                  </div>
                 </div>
               </div>
             </div>
 
             {/* Action Section Depending on Type */}
-            {verificationResult.type === 'policy' && (
+            {verificationResult.type === 'policy' && verifiedPolicyCard && (
               <div className="pt-3 border-t border-[#EAE9E3] space-y-3">
-                {verificationResult.card.isFreeChoice ? (
+                <div className="p-3.5 bg-white rounded-2xl border border-[#EAE9E3] flex flex-wrap items-center justify-between gap-2 text-xs">
                   <div>
-                    <label className="block text-[11px] font-extrabold uppercase tracking-wider text-[#253451] mb-1">
-                      Kartu Bebas Pilih: Pilih Wilayah Mana Saja yang Belum Dikuasai:
-                    </label>
-                    <select
-                      value={selectedTerritoryId}
-                      onChange={e => setSelectedTerritoryId(e.target.value)}
-                      className="w-full bg-white border border-[#EAE9E3] rounded-2xl px-3.5 py-2.5 text-xs text-[#253451] outline-none focus:border-[#253451] font-bold"
-                    >
-                      {territories.filter(t => t.ownerId === null).map(t => (
-                        <option key={t.id} value={t.id}>
-                          {t.name} ({t.category.toUpperCase()} — Klaim: {t.claimCost} GB, +{t.basePoints} VP, +{t.baseIncome} GB/siklus)
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                ) : (
-                  selectedTerritory && (
-                    <div className="p-3.5 bg-white rounded-2xl border border-[#EAE9E3] text-xs flex items-center justify-between">
-                      <div>
-                        <div className="text-[10px] font-bold uppercase tracking-wider text-[#253451]/50">Target Wilayah:</div>
-                        <div className="font-bold text-[#253451] text-sm">{selectedTerritory.name}</div>
-                        <div className="text-[11px] text-[#253451]/60 capitalize">Sektor: {selectedTerritory.category}</div>
-                      </div>
-                      <div className="text-right">
-                        <div className="text-xs font-mono font-black text-[#253451]">Biaya: {selectedTerritory.claimCost} GB</div>
-                        <div className="text-[11px] text-[#73B77A] font-bold">Income: +{selectedTerritory.baseIncome} GB/siklus</div>
-                        <div className="text-[11px] text-[#3B82F6] font-bold">Poin: +{selectedTerritory.basePoints} VP</div>
-                      </div>
+                    <div className="text-[10px] font-extrabold uppercase tracking-wider text-[#253451]/55">
+                      Kategori Wilayah Kartu
                     </div>
-                  )
-                )}
+                    <div className="font-display font-black text-sm text-[#253451] mt-0.5">
+                      {verifiedPolicyCard.isFreeChoice || verifiedPolicyCard.category === 'free_choice'
+                        ? 'FREE TERRITORY (Bebas Pilih Kategori Apa Saja)'
+                        : `${CATEGORY_NAMES[verifiedPolicyCard.category]} (${verifiedPolicyCard.category.toUpperCase()})`}
+                    </div>
+                  </div>
+                  <span className={`text-[11px] font-mono font-extrabold px-2.5 py-1 rounded-xl border ${
+                    eligibleTerritories.length > 0 && !isPolicyCardUsed
+                      ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                      : 'bg-red-50 text-red-700 border-red-200'
+                  }`}>
+                    {isPolicyCardUsed
+                      ? 'Kartu Sudah Digunakan'
+                      : `${eligibleTerritories.length} Wilayah Tersedia di Peta`}
+                  </span>
+                </div>
 
                 <button
                   type="button"
-                  onClick={handleClaim}
-                  disabled={!hasRolled || (verificationResult.isUsed && !verificationResult.card.isReusable) || diceState.isRolling || !isPolicyDeviceAllowed || statusMessage?.type === 'success'}
-                  className="w-full py-3.5 rounded-2xl bg-[#253451] hover:bg-[#1C273D] text-white font-extrabold text-xs uppercase tracking-wider shadow-soft-sm transition flex items-center justify-center gap-2 disabled:opacity-40 game-press"
+                  onClick={handleSelectTerritoryOnMap}
+                  disabled={isPolicyCardUsed || eligibleTerritories.length === 0 || diceState.isRolling || !isPolicyDeviceAllowed}
+                  className="w-full py-3.5 rounded-2xl bg-[#253451] hover:bg-[#1C273D] text-[#F4CE70] font-extrabold text-xs uppercase tracking-wider shadow-soft-sm transition flex items-center justify-center gap-2 disabled:opacity-40 disabled:cursor-not-allowed game-press"
                 >
-                  <Flag className="w-4 h-4 text-[#F4CE70]" />
+                  <MapPin className="w-4 h-4 text-[#F4CE70]" />
                   <span>
-                    {!hasRolled
-                      ? `Roll Dice Terlebih Dahulu (${activePlayer?.name})`
-                      : !isPolicyDeviceAllowed
-                        ? `Menunggu ${rollerPlayer?.name}`
-                        : `Klaim Wilayah Ini (${effectivePolicyPlayer?.name})`}
+                    {isPolicyCardUsed
+                      ? 'Kartu Sudah Digunakan'
+                      : eligibleTerritories.length === 0
+                        ? 'Tidak Ada Wilayah Tersedia untuk Kategori Ini'
+                        : !isPolicyDeviceAllowed
+                          ? `Menunggu ${rollerPlayer?.name}`
+                          : 'Tampilkan & Pilih Wilayah di Peta'}
                   </span>
                 </button>
               </div>

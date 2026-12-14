@@ -7,6 +7,7 @@ import {
   Coins
 } from 'lucide-react';
 import { useGame } from '../context/GameContext';
+import { formatEconomicInterval } from '../utils/incomeFormat';
 
 export const EconomicTimerSection: React.FC = () => {
   const {
@@ -21,6 +22,7 @@ export const EconomicTimerSection: React.FC = () => {
   } = useGame();
 
   const totalSecs = settings.economicIntervalSeconds || 300;
+  const intervalLabel = formatEconomicInterval(totalSecs);
   const remainingSecs = Math.max(0, settings.timerRemainingSeconds ?? totalSecs);
   const progressPercent = Math.min(100, Math.max(0, ((totalSecs - remainingSecs) / totalSecs) * 100));
 
@@ -51,7 +53,7 @@ export const EconomicTimerSection: React.FC = () => {
               Siklus Ekonomi (GB)
             </h3>
             <span className="text-[10px] text-[#253451]/60 font-bold block truncate">
-              Pembagian Government Budget Otomatis
+              Pembagian Otomatis Setiap {intervalLabel}
             </span>
           </div>
         </div>
@@ -71,11 +73,11 @@ export const EconomicTimerSection: React.FC = () => {
               {formattedTime}
             </span>
             <span className="text-[11px] font-mono font-bold text-[#253451]/50">
-              / {Math.round(totalSecs / 60)}m
+              / {intervalLabel}
             </span>
           </div>
           <div className="text-[10px] text-[#253451]/65 font-bold mt-0.5">
-            Estimasi Payout: <span className="text-[#2e6d34] font-mono font-black">+{totalProjectedPayout} GB</span>
+            Estimasi Income (Setiap {intervalLabel}): <span className="text-[#2e6d34] font-mono font-black">+{totalProjectedPayout} GB</span>
           </div>
         </div>
 

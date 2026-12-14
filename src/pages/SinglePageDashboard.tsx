@@ -11,7 +11,7 @@ import { DashboardNavbar } from '../components/DashboardNavbar';
 export const SinglePageDashboard: React.FC = () => {
   useGame();
 
-  const [eventTab, setEventTab] = useState<EventTab>('policy');
+  const [eventTab, setEventTab] = useState<EventTab>('crisis');
 
   return (
     <div className="min-h-screen bg-[#F0ECE1] text-[#253451] flex flex-col font-sans select-none overflow-x-clip">
@@ -38,10 +38,14 @@ export const SinglePageDashboard: React.FC = () => {
           </div>
 
           {/* SISI KANAN / UTAMA: MAP WILAYAH, SISTEM DADU & RIWAYAT PERMAINAN */}
-          <div className="lg:col-span-7 w-full flex flex-col gap-3.5 min-w-0">
-            <MapBoardSection />
-            <DiceSection />
-            <GameHistorySection />
+          <div className="lg:col-span-7 w-full lg:relative min-w-0">
+            <div className="w-full flex flex-col gap-3.5 lg:absolute lg:inset-0 lg:min-h-0">
+              <div className="flex flex-col gap-3.5 shrink-0">
+                <MapBoardSection />
+                <DiceSection />
+              </div>
+              <GameHistorySection />
+            </div>
           </div>
         </div>
       </main>

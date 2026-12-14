@@ -20,6 +20,7 @@ import {
   STRATEGIC_INVESTMENT_TERRITORY_ERROR,
   validateStrategicInvestmentPrerequisite
 } from '../utils/opportunityRules';
+import { formatEconomicInterval, getTerritoryBaseIncome } from '../utils/incomeFormat';
 
 export const OpportunityModal: React.FC = () => {
   const { 
@@ -29,9 +30,13 @@ export const OpportunityModal: React.FC = () => {
     players, 
     territories,
     opportunityCards,
+    settings,
+    economyConfig,
     activePlayer,
     activateOpportunity 
   } = useGame();
+
+  const intervalLabel = formatEconomicInterval(settings.economicIntervalSeconds);
 
   const [selectedPlayerId, setSelectedPlayerId] = useState(activeModalData?.playerId || activePlayer?.id || players[0]?.id || '');
   const [selectedTerritoryId, setSelectedTerritoryId] = useState<string>('');
@@ -279,7 +284,7 @@ export const OpportunityModal: React.FC = () => {
                             {terr.name}
                           </div>
                           <div className={`text-[10px] font-mono ${isSelected ? 'text-amber-300' : 'text-[#253451]/60'}`}>
-                            Base: +{terr.baseIncome} GB/cy {currentBonus > 0 && `(Bonus saat ini: +${currentBonus})`}
+                            Base: +{getTerritoryBaseIncome(terr, economyConfig)} GB / {intervalLabel} {currentBonus > 0 && `(Bonus saat ini: +${currentBonus})`}
                           </div>
                         </div>
                       </div>
@@ -328,7 +333,7 @@ export const OpportunityModal: React.FC = () => {
             <div className="p-3 bg-white rounded-xl border border-[#EAE9E3] text-center shadow-xs">
               <span className="text-[10px] font-extrabold uppercase text-[#253451]/60 block mb-0.5">Income Berkala</span>
               <div className="font-mono font-black text-sm text-[#73B77A]">
-                {card.recurringGB > 0 ? `+${card.recurringGB} GB/cy` : 'Tidak Ada'}
+                {card.recurringGB > 0 ? `+${card.recurringGB} GB / ${intervalLabel}` : 'Tidak Ada'}
               </div>
             </div>
 

@@ -1,6 +1,5 @@
 import React, { useMemo, useState } from 'react';
 import {
-  Flag,
   ShieldAlert,
   Sparkles,
   Target,
@@ -10,13 +9,14 @@ import {
   ClipboardList
 } from 'lucide-react';
 import { useGame } from '../context/GameContext';
-import { getCardAsset, EVENT_CARD_BACK, POLICY_CARD_BACK } from '../utils/cardAssets';
+import { getCardAsset, EVENT_CARD_BACK } from '../utils/cardAssets';
 import { CategoryLogo } from './CategoryLogo';
 import { PlayerLogo } from './PlayerLogo';
 import { CATEGORY_NAMES } from '../utils/categoryAssets';
-import { PolicyCard, CrisisCard, OpportunityCard, MissionCard, TerritoryCategory } from '../types/game';
+import { CrisisCard, OpportunityCard, MissionCard } from '../types/game';
+import { formatEconomicInterval } from '../utils/incomeFormat';
 
-export type EventTab = 'policy' | 'crisis' | 'opportunity' | 'mission';
+export type EventTab = 'crisis' | 'opportunity' | 'mission';
 type StatusFilter = 'all' | 'active' | 'done';
 
 interface EventCardCenterProps {
@@ -37,19 +37,19 @@ export const EventCardCenter: React.FC<EventCardCenterProps> = ({
   onTabChange
 }) => {
   const {
-    policyCards,
     crisisCards,
     opportunityCards,
     missionCards,
     territories,
     players,
-    economyConfig,
+    settings,
     activePlayer,
-    claimTurnPlayer,
     openModal
   } = useGame();
 
-  const [internalTab, setInternalTab] = useState<EventTab>('policy');
+  const intervalLabel = formatEconomicInterval(settings.economicIntervalSeconds);
+
+  const [internalTab, setInternalTab] = useState<EventTab>('crisis');
   const activeTab = controlledTab ?? internalTab;
   const setActiveTab = (tab: EventTab) => {
     if (onTabChange) onTabChange(tab);
@@ -58,15 +58,13 @@ export const EventCardCenter: React.FC<EventCardCenterProps> = ({
 
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
-  const [policySectorFilter, setPolicySectorFilter] = useState<string>('all');
 
   // Available card counts strictly derived from live GameContext state
   const availableCounts = useMemo(() => ({
-    policy: policyCards.filter(c => !c.isUsed || c.isReusable).length,
     crisis: crisisCards.filter(c => !c.isUsed || c.isReusable).length,
     opportunity: opportunityCards.filter(c => !c.isUsed || c.isReusable).length,
     mission: missionCards.filter(c => c.status !== 'completed').length,
-  }), [policyCards, crisisCards, opportunityCards, missionCards]);
+  }), [crisisCards, opportunityCards, missionCards]);
 
   // Ongoing quests & stimulus across all players
   const activeMissions = useMemo(() => players.flatMap(player =>
@@ -82,26 +80,6 @@ export const EventCardCenter: React.FC<EventCardCenterProps> = ({
   const totalOngoingCount = activeMissions.length + activeOpportunities.length;
 
   const normalizedQuery = searchQuery.trim().toLowerCase();
-
-  // Filtered Policy Cards
-  const filteredPolicy = useMemo(() => {
-    return policyCards.filter(c => {
-      const isUsed = c.isUsed && !c.isReusable;
-      if (statusFilter === 'active' && isUsed) return false;
-      if (statusFilter === 'done' && !isUsed) return false;
-      if (policySectorFilter !== 'all' && c.category !== policySectorFilter) return false;
-      if (normalizedQuery) {
-        const terr = c.targetTerritoryId ? territories.find(t => t.id === c.targetTerritoryId) : undefined;
-        const match =
-          c.code.toLowerCase().includes(normalizedQuery) ||
-          c.name.toLowerCase().includes(normalizedQuery) ||
-          c.category.toLowerCase().includes(normalizedQuery) ||
-          (terr?.name.toLowerCase().includes(normalizedQuery) ?? false);
-        if (!match) return false;
-      }
-      return true;
-    });
-  }, [policyCards, statusFilter, policySectorFilter, normalizedQuery, territories]);
 
   // Filtered Crisis Cards
   const filteredCrisis = useMemo(() => {
@@ -171,17 +149,6 @@ export const EventCardCenter: React.FC<EventCardCenterProps> = ({
     badgeIdle: string;
   }[] = [
     {
-      id: 'policy',
-      label: 'CLAIM / POLICY CARD',
-      count: availableCounts.policy,
-      total: policyCards.length,
-      icon: Flag,
-      activeClass: 'bg-[#253451] text-white shadow-xs',
-      idleClass: 'bg-white text-[#253451]/80 hover:bg-[#253451]/5 border border-[#EAE9E3]',
-      badgeActive: 'bg-[#F4CE70] text-[#253451]',
-      badgeIdle: 'bg-[#F8F5EC] text-[#253451] border border-[#EAE9E3]',
-    },
-    {
       id: 'crisis',
       label: 'CRISIS CARD',
       count: availableCounts.crisis,
@@ -216,107 +183,7 @@ export const EventCardCenter: React.FC<EventCardCenterProps> = ({
     },
   ];
 
-  const activeTabMeta = tabs.find(t => t.id === activeTab)!;
-
-  const renderPolicyCard = (c: PolicyCard) => {
-    const isUsed = c.isUsed && !c.isReusable;
-    const statusLabel: CardStatusLabel = isUsed ? 'Used' : 'Active';
-    const matchedTerritory = c.targetTerritoryId
-      ? territories.find(t => t.id === c.targetTerritoryId)
-      : undefined;
-    const territoryOwner = matchedTerritory?.ownerId
-      ? players.find(p => p.id === matchedTerritory.ownerId)
-      : undefined;
-    const usedByPlayer = c.usedByPlayerId
-      ? players.find(p => p.id === c.usedByPlayerId)
-      : undefined;
-    const catKey = (matchedTerritory?.category || (c.category !== 'free_choice' ? c.category : undefined)) as TerritoryCategory | undefined;
-    const catConfig = catKey ? economyConfig[catKey] : undefined;
-    const cost = catConfig?.claimCost ?? matchedTerritory?.claimCost ?? c.claimCost;
-    const baseVP = catConfig?.basePoints ?? matchedTerritory?.basePoints;
-    const baseIncome = catConfig?.baseIncome ?? matchedTerritory?.baseIncome;
-
-    const effectDescription = c.isFreeChoice
-      ? 'Bebas pilih & klaim 1 wilayah kosong mana saja di peta (biaya mengikuti sektor wilayah).'
-      : matchedTerritory
-        ? `Klaim ${matchedTerritory.name} (${CATEGORY_NAMES[matchedTerritory.category]}): Biaya ${cost} GB • +${baseVP} VP • +${baseIncome} GB/siklus.`
-        : `Kartu Policy sektor ${c.category.toUpperCase()} untuk klaim wilayah (Biaya ${cost} GB).`;
-
-    return (
-      <div
-        key={c.id}
-        className={`p-2.5 rounded-2xl border transition flex items-center gap-2.5 ${
-          isUsed
-            ? 'bg-slate-50/80 border-slate-200 opacity-75 hover:opacity-100'
-            : 'bg-white border-[#EAE9E3] hover:border-[#253451]/40 hover:bg-[#F8F5EC]/50 shadow-2xs'
-        }`}
-      >
-        <div className="w-11 h-16 bg-[#F8F5EC] rounded-xl overflow-hidden border border-[#EAE9E3] shrink-0 p-0.5 flex items-center justify-center">
-          <img
-            src={getCardAsset(c.image, POLICY_CARD_BACK)}
-            alt={c.name}
-            className="w-full h-full object-contain"
-            loading="lazy"
-            onError={(e) => {
-              (e.target as HTMLImageElement).src = POLICY_CARD_BACK;
-            }}
-          />
-        </div>
-
-        <div className="flex-1 min-w-0">
-          <div className="flex items-center gap-1.5 flex-wrap mb-0.5">
-            <span className="font-mono text-[10px] font-black text-[#253451] bg-[#F8F5EC] px-1.5 py-0.5 rounded border border-[#EAE9E3]">
-              {c.code}
-            </span>
-            <span className={`text-[9px] font-extrabold uppercase px-1.5 py-0.5 rounded border ${STATUS_BADGE_STYLES[statusLabel]}`}>
-              {statusLabel}
-            </span>
-            {c.isFreeChoice ? (
-              <span className="text-[9px] font-extrabold uppercase px-1.5 py-0.5 rounded bg-[#F4CE70]/25 text-[#253451] border border-[#F4CE70]/50">
-                Bebas Pilih
-              </span>
-            ) : catKey ? (
-              <span className="inline-flex items-center gap-0.5 text-[9px] font-extrabold uppercase px-1.5 py-0.5 rounded bg-blue-50 text-[#253451] border border-blue-200">
-                <CategoryLogo category={catKey} size="xs" />
-                <span>{CATEGORY_NAMES[catKey]}</span>
-              </span>
-            ) : null}
-            {(usedByPlayer || territoryOwner) && (
-              <span className="text-[9px] font-bold text-[#253451]/65 truncate">
-                • {(usedByPlayer || territoryOwner)?.name}
-              </span>
-            )}
-          </div>
-
-          <h4 className="font-display font-bold text-xs text-[#253451] truncate">
-            {c.name}
-          </h4>
-          <p className="text-[11px] text-[#253451]/70 line-clamp-2 leading-snug mt-0.5">
-            {effectDescription}
-          </p>
-        </div>
-
-        <button
-          type="button"
-          onClick={(e) => {
-            e.stopPropagation();
-            openModal('QUICK_CARD_ENTRY', {
-              playerId: claimTurnPlayer?.id || activePlayer?.id,
-              rollerId: claimTurnPlayer?.id || undefined,
-              cardCode: c.code,
-            });
-          }}
-          className={`px-2.5 py-1.5 rounded-xl text-[10px] font-extrabold uppercase tracking-wider transition shrink-0 ${
-            isUsed
-              ? 'bg-slate-200 hover:bg-slate-300 text-slate-700'
-              : 'bg-[#253451] hover:bg-[#1C273D] text-[#F4CE70] shadow-2xs'
-          }`}
-        >
-          {isUsed ? 'Detail' : 'Klaim'}
-        </button>
-      </div>
-    );
-  };
+  const activeTabMeta = tabs.find(t => t.id === activeTab) || tabs[0];
 
   const renderCrisisCard = (c: CrisisCard) => {
     const isResolved = c.isUsed && !c.isReusable;
@@ -396,7 +263,7 @@ export const EventCardCenter: React.FC<EventCardCenterProps> = ({
     const effectSummary = [
       c.costGB > 0 ? `Biaya ${c.costGB} GB` : 'Gratis',
       c.immediatePoints > 0 ? `+${c.immediatePoints} VP` : '',
-      c.recurringGB > 0 ? `+${c.recurringGB} GB/siklus` : '',
+      c.recurringGB > 0 ? `+${c.recurringGB} GB / ${intervalLabel}` : '',
       c.isPermanent || c.durationCycles === 0 ? 'Permanen' : `${c.durationCycles} siklus`,
     ].filter(Boolean).join(' • ');
 
@@ -555,7 +422,6 @@ export const EventCardCenter: React.FC<EventCardCenterProps> = ({
   };
 
   const currentListCount =
-    activeTab === 'policy' ? filteredPolicy.length :
     activeTab === 'crisis' ? filteredCrisis.length :
     activeTab === 'opportunity' ? filteredOpportunity.length :
     filteredMission.length;
@@ -578,7 +444,7 @@ export const EventCardCenter: React.FC<EventCardCenterProps> = ({
               EVENT CARD CENTER
             </h2>
             <p className="text-[10px] text-[#253451]/60 font-bold truncate">
-              Pusat pengelolaan kartu Claim, Crisis, Opportunity &amp; Mission
+              Pusat pengelolaan kartu Crisis, Opportunity &amp; Mission
             </p>
           </div>
         </div>
@@ -588,11 +454,11 @@ export const EventCardCenter: React.FC<EventCardCenterProps> = ({
           onClick={() =>
             openModal('QUICK_CARD_ENTRY', {
               playerId: activePlayer?.id,
-              rollerId: claimTurnPlayer?.id || undefined,
+              mode: 'event',
             })
           }
           className="px-2.5 py-1.5 rounded-xl bg-[#253451] hover:bg-[#1C273D] text-[#F4CE70] text-[10px] font-extrabold uppercase tracking-wider transition shadow-2xs flex items-center gap-1.5 shrink-0"
-          title="Input cepat kode kartu fisik"
+          title="Input cepat kode kartu Event (Crisis, Opportunity, Mission)"
         >
           <QrCode className="w-3.5 h-3.5" />
           <span>Input Kode</span>
@@ -658,8 +524,8 @@ export const EventCardCenter: React.FC<EventCardCenterProps> = ({
         </div>
       )}
 
-      {/* 4 Category Tabs */}
-      <div className="grid grid-cols-2 gap-1.5 bg-[#F8F5EC] p-1.5 rounded-2xl border border-[#EAE9E3]">
+      {/* 3 Event Card Category Tabs */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-1.5 bg-[#F8F5EC] p-1.5 rounded-2xl border border-[#EAE9E3]">
         {tabs.map(tab => {
           const Icon = tab.icon;
           const isActive = activeTab === tab.id;
@@ -698,37 +564,16 @@ export const EventCardCenter: React.FC<EventCardCenterProps> = ({
             value={searchQuery}
             onChange={e => setSearchQuery(e.target.value)}
             placeholder={
-              activeTab === 'policy'
-                ? 'Cari kode (POL-01, SBS-01)...'
-                : activeTab === 'crisis'
-                  ? 'Cari kode (CRS-01)...'
-                  : activeTab === 'opportunity'
-                    ? 'Cari kode (OPP-01)...'
-                    : 'Cari kode (MIS-01)...'
+              activeTab === 'crisis'
+                ? 'Cari kode (CRS-01)...'
+                : activeTab === 'opportunity'
+                  ? 'Cari kode (OPP-01)...'
+                  : 'Cari kode (MIS-01)...'
             }
             className="w-full bg-[#F8F5EC] border border-[#EAE9E3] focus:border-[#253451] rounded-xl px-3 py-1.5 pl-8 text-xs font-bold text-[#253451] outline-none"
           />
           <Search className="w-3.5 h-3.5 text-[#253451]/40 absolute left-2.5 top-2" />
         </div>
-
-        {activeTab === 'policy' && (
-          <select
-            value={policySectorFilter}
-            onChange={e => setPolicySectorFilter(e.target.value)}
-            className="bg-[#F8F5EC] border border-[#EAE9E3] rounded-xl px-2 py-1.5 text-[10px] font-bold text-[#253451] outline-none cursor-pointer"
-          >
-            <option value="all">Semua Sektor</option>
-            <option value="free_choice">Bebas Pilih</option>
-            <option value="politics">Politics</option>
-            <option value="industry">Industry</option>
-            <option value="education">Education</option>
-            <option value="healthcare">Healthcare</option>
-            <option value="agriculture">Agriculture</option>
-            <option value="water">Water</option>
-            <option value="tourism">Tourism</option>
-            <option value="forest">Forest</option>
-          </select>
-        )}
 
         <select
           value={statusFilter}
@@ -754,7 +599,6 @@ export const EventCardCenter: React.FC<EventCardCenterProps> = ({
           </div>
         ) : (
           <>
-            {activeTab === 'policy' && filteredPolicy.map(c => renderPolicyCard(c))}
             {activeTab === 'crisis' && filteredCrisis.map(c => renderCrisisCard(c))}
             {activeTab === 'opportunity' && filteredOpportunity.map(c => renderOpportunityCard(c))}
             {activeTab === 'mission' && filteredMission.map(c => renderMissionCard(c))}

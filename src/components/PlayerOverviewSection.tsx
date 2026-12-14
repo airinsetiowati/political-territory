@@ -10,16 +10,21 @@ import { useGame } from '../context/GameContext';
 import { CategoryLogo } from './CategoryLogo';
 import { PlayerLogo } from './PlayerLogo';
 import { TerritoryCategory } from '../types/game';
+import { formatEconomicInterval, formatEconomicIntervalCompact } from '../utils/incomeFormat';
 
 export const PlayerOverviewSection: React.FC = () => {
   const {
     players,
     activePlayer,
     territories,
+    settings,
     calculatePlayerIncome,
     calculatePlayerVictoryPoints,
     openModal
   } = useGame();
+
+  const intervalLabel = formatEconomicInterval(settings.economicIntervalSeconds);
+  const compactIntervalLabel = formatEconomicIntervalCompact(settings.economicIntervalSeconds);
 
   const getPawnColorBadge = (color: string) => {
     switch (color) {
@@ -112,7 +117,12 @@ export const PlayerOverviewSection: React.FC = () => {
                     <span>GB</span>
                   </div>
                   <div className="text-sm sm:text-base font-black text-[#253451] leading-tight">{p.budget}</div>
-                  <div className="text-[8px] text-[#73B77A] font-bold">+{income.totalIncome}/cy</div>
+                  <div
+                    className="text-[8px] text-[#73B77A] font-bold truncate"
+                    title={`Penghasilan +${income.totalIncome} GB setiap ${intervalLabel}`}
+                  >
+                    +{income.totalIncome} GB / {compactIntervalLabel}
+                  </div>
                 </div>
 
                 <div className="border-x border-[#EAE9E3]">

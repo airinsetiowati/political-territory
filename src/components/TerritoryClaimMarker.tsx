@@ -11,7 +11,11 @@ interface TerritoryClaimMarkerProps {
   isEditing?: boolean;
   isEditMode?: boolean;
   showLabel?: boolean;
+  selectionState?: 'eligible' | 'ineligible' | null;
   markerWidthPercent?: number;
+  intervalLabel?: string;
+  effectiveIncome?: number;
+  effectivePoints?: number;
   onClick: (e: React.MouseEvent) => void;
   onMouseDown?: (e: React.MouseEvent) => void;
   onMouseEnter: () => void;
@@ -31,7 +35,11 @@ export const TerritoryClaimMarker: React.FC<TerritoryClaimMarkerProps> = ({
   isEditing = false,
   isEditMode = false,
   showLabel = false,
+  selectionState = null,
   markerWidthPercent = 4.6,
+  intervalLabel,
+  effectiveIncome,
+  effectivePoints,
   onClick,
   onMouseDown,
   onMouseEnter,
@@ -46,8 +54,10 @@ export const TerritoryClaimMarker: React.FC<TerritoryClaimMarkerProps> = ({
       onClick={onClick}
       onMouseEnter={onMouseEnter}
       onMouseLeave={onMouseLeave}
-      className={`absolute territory-marker pointer-events-auto cursor-pointer -translate-x-1/2 -translate-y-1/2 aspect-square ${
-        isEditing || isHovered ? 'z-40' : owner ? 'z-30' : 'z-20'
+      className={`absolute territory-marker pointer-events-auto -translate-x-1/2 -translate-y-1/2 aspect-square ${
+        selectionState === 'ineligible' ? 'cursor-not-allowed opacity-35' : 'cursor-pointer'
+      } ${
+        isEditing || isHovered || selectionState === 'eligible' ? 'z-40' : owner ? 'z-30' : 'z-20'
       }`}
       style={{
         left: `${territory.x * 100}%`,
@@ -105,7 +115,11 @@ export const TerritoryClaimMarker: React.FC<TerritoryClaimMarkerProps> = ({
             className={`w-full h-full rounded-full transition-all duration-150 ${
               isEditMode
                 ? 'cursor-move ring-2 ring-[#F4CE70] bg-[#F4CE70]/20'
-                : 'hover:ring-2 hover:ring-amber-400 hover:bg-amber-400/15 active:scale-95'
+                : selectionState === 'eligible'
+                  ? 'ring-[3px] ring-[#F4CE70] bg-[#F4CE70]/30 shadow-[0_0_14px_rgba(244,206,112,0.9)] animate-pulse hover:scale-110'
+                  : selectionState === 'ineligible'
+                    ? 'bg-slate-400/10'
+                    : 'hover:ring-2 hover:ring-amber-400 hover:bg-amber-400/15 active:scale-95'
             }`}
           />
         )}
@@ -127,7 +141,7 @@ export const TerritoryClaimMarker: React.FC<TerritoryClaimMarkerProps> = ({
             <span>{territory.name}</span>
           </div>
           <div className="text-[10px] text-amber-300 font-mono mt-0.5">
-            +{territory.baseIncome} GB/cy • +{territory.basePoints} VP • {owner ? owner.name : 'Belum Dikuasai'}
+            +{effectiveIncome ?? territory.baseIncome} GB{intervalLabel ? ` / ${intervalLabel}` : ''} • +{effectivePoints ?? territory.basePoints} VP • {owner ? owner.name : 'Belum Dikuasai'}
           </div>
           <div className="w-2 h-2 bg-[#253451] rotate-45 absolute -bottom-1 left-1/2 -translate-x-1/2" />
         </div>

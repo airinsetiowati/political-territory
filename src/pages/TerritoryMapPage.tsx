@@ -14,17 +14,28 @@ import { useGame } from '../context/GameContext';
 import { Territory } from '../types/game';
 import { ORIGINAL_BOARD_MAP } from '../utils/categoryAssets';
 import { TerritoryClaimMarker } from '../components/TerritoryClaimMarker';
+import {
+  formatEconomicInterval,
+  getTerritoryBaseIncome,
+  getTerritoryBasePoints,
+} from '../utils/incomeFormat';
 
 export const TerritoryMapPage: React.FC = () => {
   const { 
     territories, 
     players, 
     settings, 
+    economyConfig,
+    activePlayer,
+    claimTurnPlayer,
+    activePendingClaim,
     openModal, 
     updateTerritory, 
     addTerritoryMarker, 
     deleteTerritoryMarker 
   } = useGame();
+
+  const intervalLabel = formatEconomicInterval(settings.economicIntervalSeconds);
 
   // Zoom & Pan state
   const [zoom, setZoom] = useState(1);
@@ -113,7 +124,12 @@ export const TerritoryMapPage: React.FC = () => {
     if (isEditMode) {
       setActiveEditingTerritory(t);
     } else {
-      openModal('TERRITORY_DETAIL', { territoryId: t.id });
+      openModal('TERRITORY_DETAIL', {
+        territoryId: t.id,
+        playerId: claimTurnPlayer?.id || activePlayer?.id,
+        rollerId: claimTurnPlayer?.id || undefined,
+        claimId: activePendingClaim?.id || undefined,
+      });
     }
   };
 
@@ -294,6 +310,9 @@ export const TerritoryMapPage: React.FC = () => {
                     isEditMode={isEditMode}
                     showLabel={showLabels}
                     markerWidthPercent={4.6}
+                    intervalLabel={intervalLabel}
+                    effectiveIncome={getTerritoryBaseIncome(t, economyConfig)}
+                    effectivePoints={getTerritoryBasePoints(t, economyConfig)}
                     onMouseDown={(e) => {
                       if (isEditMode) {
                         e.stopPropagation();

@@ -52,6 +52,8 @@ export const DashboardNavbar: React.FC = () => {
     settings,
     players,
     activePlayer,
+    claimTurnPlayer,
+    activePendingClaim,
     isTurnLocked,
     devicePlayerId,
     setActiveTurnPlayer,
@@ -157,7 +159,11 @@ export const DashboardNavbar: React.FC = () => {
   const handleQuickCardEntry = () => {
     setIsMobileMenuOpen(false);
     setIsDesktopActionOpen(false);
-    openModal('QUICK_CARD_ENTRY');
+    openModal('QUICK_CARD_ENTRY', {
+      playerId: claimTurnPlayer?.id || activePlayer?.id,
+      rollerId: claimTurnPlayer?.id || undefined,
+      claimId: activePendingClaim?.id || undefined,
+    });
   };
 
   const handleOpenSettings = () => {

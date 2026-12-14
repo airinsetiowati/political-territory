@@ -24,6 +24,7 @@ import { PlayerColor } from '../types/game';
 import { soundEffects } from '../services/audioService';
 import { BrandLogo } from '../components/BrandLogo';
 import { PlayerLogo } from '../components/PlayerLogo';
+import { formatEconomicInterval } from '../utils/incomeFormat';
 
 interface SetupPageProps {
   onStartGame: () => void;
@@ -345,6 +346,14 @@ export const SetupPage: React.FC<SetupPageProps> = ({ onStartGame }) => {
 
   // Handle Start Game
   const handleStart = () => {
+    const customIntervalMins = parseFloat(customIntervalMin);
+    if (!isNaN(customIntervalMins) && customIntervalMins >= 0.5) {
+      const secs = Math.round(customIntervalMins * 60);
+      if (secs !== settings.economicIntervalSeconds) {
+        setEconomicInterval(secs);
+      }
+    }
+
     const customCheck = validateCustomDuration(customGameDurationMin);
     if (customCheck.valid && customCheck.minutes !== settings.gameDurationMinutes) {
       updateGameSettings({
@@ -1023,7 +1032,7 @@ export const SetupPage: React.FC<SetupPageProps> = ({ onStartGame }) => {
                 Interval Siklus Terpilih
               </span>
               <span className="font-mono text-sm font-extrabold text-[#EF956F]">
-                {Math.floor(settings.economicIntervalSeconds / 60)}m {settings.economicIntervalSeconds % 60 > 0 ? `${settings.economicIntervalSeconds % 60}s` : '00s'}
+                Setiap {formatEconomicInterval(settings.economicIntervalSeconds)}
               </span>
             </div>
 
@@ -1341,10 +1350,10 @@ export const SetupPage: React.FC<SetupPageProps> = ({ onStartGame }) => {
                 Siklus Ekonomi
               </span>
               <div className="font-display font-black text-xl text-[#EF956F]">
-                {Math.floor(settings.economicIntervalSeconds / 60)} Menit
+                {formatEconomicInterval(settings.economicIntervalSeconds)}
               </div>
               <span className="text-[11px] font-semibold text-[#253451]/65 block">
-                Otomatis
+                Setiap {formatEconomicInterval(settings.economicIntervalSeconds)}
               </span>
             </div>
 

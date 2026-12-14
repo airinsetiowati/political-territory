@@ -9,9 +9,11 @@ import {
   ArrowRight
 } from 'lucide-react';
 import { useGame } from '../context/GameContext';
+import { formatEconomicInterval } from '../utils/incomeFormat';
 
 export const OpportunitiesPage: React.FC = () => {
-  const { players, opportunityCards, openModal } = useGame();
+  const { players, opportunityCards, settings, openModal } = useGame();
+  const intervalLabel = formatEconomicInterval(settings.economicIntervalSeconds);
 
   const allActiveOpps: { player: any; opp: any }[] = [];
   players.forEach(player => {
@@ -94,7 +96,7 @@ export const OpportunitiesPage: React.FC = () => {
                   <div className="grid grid-cols-2 gap-2.5 pt-2 border-t border-[#EAE9E3] text-xs font-mono">
                     <div className="bg-[#F8F5EC] p-2.5 rounded-2xl border border-[#EAE9E3]">
                       <span className="text-[10px] text-[#253451]/60 block uppercase font-bold">Bonus Berkala</span>
-                      <span className="font-extrabold text-[#73B77A]">+{opp.recurringGB} GB/siklus</span>
+                      <span className="font-extrabold text-[#73B77A]">+{opp.recurringGB} GB / {intervalLabel}</span>
                     </div>
 
                     <div className="bg-[#F8F5EC] p-2.5 rounded-2xl border border-[#EAE9E3]">

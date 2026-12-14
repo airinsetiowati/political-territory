@@ -13,6 +13,13 @@ import {
 import { useGame } from '../context/GameContext';
 import { Territory } from '../types/game';
 import { CategoryLogo } from '../components/CategoryLogo';
+import { TerritoryClaimIncomeInfo } from '../components/TerritoryClaimIncomeInfo';
+import {
+  formatEconomicInterval,
+  getTerritoryBaseIncome,
+  getTerritoryBasePoints,
+  getTerritoryClaimCost,
+} from '../utils/incomeFormat';
 
 export const ClaimTerritoryPage: React.FC = () => {
   const { 
@@ -24,6 +31,8 @@ export const ClaimTerritoryPage: React.FC = () => {
     diceState,
     devicePlayerId,
     settings,
+    economyConfig,
+    calculatePlayerIncome,
     claimTerritory
   } = useGame();
 
@@ -36,6 +45,12 @@ export const ClaimTerritoryPage: React.FC = () => {
   const [statusMessage, setStatusMessage] = useState<{ type: 'error' | 'success'; text: string } | null>(null);
 
   // Keep the chosen dice right valid as new rolls create or resolve claims.
+  useEffect(() => {
+    if (activePendingClaim?.id) {
+      setSelectedClaimId(activePendingClaim.id);
+    }
+  }, [activePendingClaim?.id]);
+
   useEffect(() => {
     setSelectedClaimId(prev =>
       pendingClaims.some(c => c.id === prev)
@@ -59,9 +74,11 @@ export const ClaimTerritoryPage: React.FC = () => {
   const selectedPlayer = players.find(p => p.id === effectivePlayerId);
   const rollerPlayer = players.find(p => p.id === rollerId);
   const isDeviceAllowed = devicePlayerId === 'all' || devicePlayerId === rollerId;
-  const claimDiceValue = selectedClaim?.diceValue ?? diceState.currentValue;
+  const claimDiceValue = selectedClaim?.diceValue ?? (hasRolled ? diceState.currentValue : null);
   const selectedTerritory = territories.find(t => t.id === selectedTerritoryId);
   const unclaimedTerritories = territories.filter(t => t.ownerId === null);
+  const intervalLabel = formatEconomicInterval(settings.economicIntervalSeconds);
+  const selectedPlayerIncome = selectedPlayer ? calculatePlayerIncome(selectedPlayer).totalIncome : undefined;
 
   const handleSelectTerritory = (t: Territory) => {
     setSelectedTerritoryId(t.id);
@@ -102,7 +119,7 @@ export const ClaimTerritoryPage: React.FC = () => {
       return;
     }
 
-    const res = claimTerritory(effectivePlayerId, selectedTerritoryId, cardCode, rollerId);
+    const res = claimTerritory(effectivePlayerId, selectedTerritoryId, cardCode, rollerId, selectedClaim?.id);
     if (res.success) {
       setStatusMessage({ type: 'success', text: res.message });
       setSelectedTerritoryId('');
@@ -217,20 +234,30 @@ export const ClaimTerritoryPage: React.FC = () => {
                 2. Wilayah Target:
               </label>
               {selectedTerritory ? (
-                <div className="p-3.5 bg-[#F8F5EC] rounded-2xl border border-[#EAE9E3] flex justify-between items-center text-xs">
-                  <div className="flex items-center gap-2.5">
-                    <CategoryLogo category={selectedTerritory.category} size="sm" />
-                    <div>
-                      <div className="font-black text-[#253451]">{selectedTerritory.name}</div>
-                      <div className="text-[11px] text-[#253451]/60 capitalize">
-                        {selectedTerritory.category} ({selectedTerritory.code})
+                <div className="space-y-3">
+                  <div className="p-3.5 bg-[#F8F5EC] rounded-2xl border border-[#EAE9E3] flex justify-between items-center text-xs">
+                    <div className="flex items-center gap-2.5">
+                      <CategoryLogo category={selectedTerritory.category} size="sm" />
+                      <div>
+                        <div className="font-black text-[#253451]">{selectedTerritory.name}</div>
+                        <div className="text-[11px] text-[#253451]/60 capitalize">
+                          {selectedTerritory.category} ({selectedTerritory.code})
+                        </div>
                       </div>
                     </div>
+                    <div className="text-right font-mono font-bold">
+                      <div className="text-[#253451]">Biaya: {getTerritoryClaimCost(selectedTerritory, economyConfig)} GB</div>
+                      <div className="text-[#73B77A]">+{getTerritoryBaseIncome(selectedTerritory, economyConfig)} GB / {intervalLabel}</div>
+                    </div>
                   </div>
-                  <div className="text-right font-mono font-bold">
-                    <div className="text-[#253451]">Biaya: {selectedTerritory.claimCost} GB</div>
-                    <div className="text-[#73B77A]">+{selectedTerritory.baseIncome} GB/cy</div>
-                  </div>
+
+                  <TerritoryClaimIncomeInfo
+                    territory={selectedTerritory}
+                    economyConfig={economyConfig}
+                    economicIntervalSeconds={settings.economicIntervalSeconds}
+                    selectedPlayer={selectedPlayer}
+                    selectedPlayerCurrentIncome={selectedPlayerIncome}
+                  />
                 </div>
               ) : (
                 <div className="p-4 bg-[#F8F5EC] rounded-2xl border border-dashed border-[#EAE9E3] text-center text-xs text-[#253451]/50 italic">
@@ -324,9 +351,9 @@ export const ClaimTerritoryPage: React.FC = () => {
                   </div>
 
                   <div className="pt-2 border-t border-[#EAE9E3] flex justify-between items-center text-[11px] font-mono font-bold">
-                    <span className="text-[#253451]">{t.claimCost} GB</span>
-                    <span className="text-[#73B77A]">+{t.baseIncome} GB/cy</span>
-                    <span className="text-[#3B82F6]">+{t.basePoints} VP</span>
+                    <span className="text-[#253451]">{getTerritoryClaimCost(t, economyConfig)} GB</span>
+                    <span className="text-[#73B77A]">+{getTerritoryBaseIncome(t, economyConfig)} GB / {intervalLabel}</span>
+                    <span className="text-[#3B82F6]">+{getTerritoryBasePoints(t, economyConfig)} VP</span>
                   </div>
                 </div>
               );

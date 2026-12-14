@@ -13,15 +13,19 @@ import {
 import { useGame } from '../context/GameContext';
 import { TerritoryCategory } from '../types/game';
 import { CategoryLogo } from '../components/CategoryLogo';
+import { formatEconomicInterval } from '../utils/incomeFormat';
 
 export const ScoreboardPage: React.FC = () => {
   const { 
     players, 
     territories, 
+    settings,
     calculatePlayerIncome, 
     calculatePlayerVictoryPoints,
     openModal 
   } = useGame();
+
+  const intervalLabel = formatEconomicInterval(settings.economicIntervalSeconds);
 
   const [sortBy, setSortBy] = useState<'vp' | 'territories' | 'budget'>('vp');
 
@@ -214,7 +218,7 @@ export const ScoreboardPage: React.FC = () => {
 
               <div className="text-xs text-[#253451]/75 flex justify-between items-center font-bold">
                 <span>{row.territoryCount} Wilayah Dikuasai</span>
-                <span className="text-[#73B77A]">+{row.totalIncome} GB/siklus</span>
+                <span className="text-[#73B77A]">+{row.totalIncome} GB / {intervalLabel}</span>
               </div>
             </div>
           );
@@ -287,7 +291,7 @@ export const ScoreboardPage: React.FC = () => {
 
                   {/* Income */}
                   <div className="bg-emerald-50 border border-emerald-200 p-2.5 rounded-2xl text-center">
-                    <span className="text-[10px] font-extrabold uppercase text-emerald-800 block mb-0.5">Income/Siklus</span>
+                    <span className="text-[10px] font-extrabold uppercase text-emerald-800 block mb-0.5">Income / {intervalLabel}</span>
                     <div className="text-lg font-mono font-black text-[#73B77A]">
                       +{row.totalIncome} <span className="text-xs font-normal text-[#253451]/60">GB</span>
                     </div>

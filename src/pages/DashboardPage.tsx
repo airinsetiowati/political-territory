@@ -19,6 +19,7 @@ import {
 import { useGame } from '../context/GameContext';
 import { TerritoryCategory } from '../types/game';
 import { CategoryLogo } from '../components/CategoryLogo';
+import { formatEconomicInterval } from '../utils/incomeFormat';
 
 interface DashboardPageProps {
   onNavigate: (page: string) => void;
@@ -44,6 +45,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
   const claimedTerritoriesCount = territories.filter(t => t.ownerId !== null).length;
   const usedPolicyCardsCount = policyCards.filter(c => c.isUsed).length;
   const availablePolicyCount = policyCards.filter(c => !c.isUsed).length;
+  const intervalLabel = formatEconomicInterval(settings.economicIntervalSeconds);
 
   // Format timer
   const minutes = Math.floor(settings.timerRemainingSeconds / 60);
@@ -188,7 +190,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
 
           <div>
             <div className="flex justify-between text-xs font-bold text-[#253451]/70 mb-1.5">
-              <span>Progres Siklus Ekonomi ({settings.economicIntervalSeconds / 60} menit / putaran)</span>
+              <span>Progres Siklus Ekonomi (Setiap {intervalLabel})</span>
               <span>{Math.round(progressPercent)}%</span>
             </div>
             <div className="w-full bg-[#EAE9E3] h-2.5 rounded-full overflow-hidden">
@@ -358,7 +360,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
                   )}
 
                   <div className="flex justify-between items-center text-[#253451] pt-1">
-                    <span className="text-[#253451]/70 font-medium">Income / Siklus:</span>
+                    <span className="text-[#253451]/70 font-medium">Income / {intervalLabel}:</span>
                     <span className="font-mono font-bold text-[#73B77A]">
                       +{income.totalIncome} GB
                       {income.opportunityIncome > 0 && (
@@ -493,7 +495,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
 
                   <div className="shrink-0 text-right">
                     <span className="text-xs font-mono font-extrabold text-[#73B77A] bg-emerald-50 px-2 py-1 rounded-xl border border-emerald-200">
-                      +{opp.recurringGB} GB/cycle
+                      +{opp.recurringGB} GB / {intervalLabel}
                     </span>
                   </div>
                 </div>
