@@ -178,7 +178,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
 
               {settings.status === 'active' && (
                 <button
-                  onClick={triggerEconomicRound}
+                  onClick={() => triggerEconomicRound()}
                   className="px-3.5 py-2 rounded-2xl bg-[#73B77A] hover:bg-[#5fa867] text-white font-extrabold text-xs transition shadow-xs flex items-center gap-1.5 game-press"
                   title="Distribute Income to all players now"
                 >
@@ -303,14 +303,6 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
                         </span>
                       </div>
                     </div>
-
-                    <button
-                      onClick={() => openModal('MANUAL_ADJUSTMENT', { playerId: player.id })}
-                      className="text-[10px] font-bold px-2 py-1 rounded-lg bg-white border border-[#EAE9E3] hover:bg-[#F8F5EC] text-[#253451] transition"
-                      title="Adjust saldo pemain"
-                    >
-                      Adjust
-                    </button>
                   </div>
 
                   {/* Primary Balances: GB & VP in cheerful pills */}

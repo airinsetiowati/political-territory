@@ -6,7 +6,6 @@ import {
   TrendingUp, 
   ArrowUpDown,
   Building2,
-  SlidersHorizontal,
   Compass,
   Sparkles
 } from 'lucide-react';
@@ -21,8 +20,7 @@ export const ScoreboardPage: React.FC = () => {
     territories, 
     settings,
     calculatePlayerIncome, 
-    calculatePlayerVictoryPoints,
-    openModal 
+    calculatePlayerVictoryPoints
   } = useGame();
 
   const intervalLabel = formatEconomicInterval(settings.economicIntervalSeconds);
@@ -180,14 +178,6 @@ export const ScoreboardPage: React.FC = () => {
                   <span className="text-base">{rankInfo.icon}</span>
                   <span>{rankInfo.label}</span>
                 </span>
-
-                <button
-                  onClick={() => openModal('MANUAL_ADJUSTMENT', { playerId: row.player.id })}
-                  className="text-xs font-bold text-[#253451]/60 hover:text-[#253451] px-2 py-1 rounded-lg hover:bg-[#F8F5EC] transition"
-                  title="Manual adjustment"
-                >
-                  Adjust
-                </button>
               </div>
 
               <div className="flex items-center gap-3">
@@ -298,7 +288,7 @@ export const ScoreboardPage: React.FC = () => {
                   </div>
                 </div>
 
-                {/* Right: Sector Category Icons & Adjust Trigger */}
+                {/* Right: Sector Category Icons */}
                 <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between lg:justify-end gap-3 pt-3 lg:pt-0 border-t lg:border-t-0 border-[#EAE9E3]">
                   {/* Sector Chips */}
                   <div className="flex items-center gap-1 flex-wrap max-w-xs">
@@ -313,14 +303,6 @@ export const ScoreboardPage: React.FC = () => {
                       );
                     })}
                   </div>
-
-                  <button
-                    onClick={() => openModal('MANUAL_ADJUSTMENT', { playerId: row.player.id })}
-                    className="px-3.5 py-2 rounded-xl bg-[#F8F5EC] hover:bg-[#253451] hover:text-white text-[#253451] text-xs font-extrabold border border-[#EAE9E3] transition shadow-xs flex items-center gap-1.5 shrink-0"
-                  >
-                    <SlidersHorizontal className="w-3.5 h-3.5" />
-                    <span>Adjust</span>
-                  </button>
                 </div>
               </div>
             );

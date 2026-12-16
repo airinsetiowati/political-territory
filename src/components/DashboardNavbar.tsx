@@ -1,8 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
-  Settings,
-  AlertTriangle,
-  RotateCcw,
   Map,
   Dices,
   Users,
@@ -10,14 +7,14 @@ import {
   History,
   QrCode,
   Clock,
-  Menu,
-  X,
   ChevronDown,
-  Lock
+  Lock,
+  LogOut
 } from 'lucide-react';
 import { useGame } from '../context/GameContext';
 import { PlayerLogo } from './PlayerLogo';
 import { BRAND_LOGO } from '../utils/brandAssets';
+import { GAME_DURATION_MINUTES } from '../data/gameConfig';
 
 interface NavItem {
   id: string;
@@ -62,43 +59,19 @@ export const DashboardNavbar: React.FC = () => {
   } = useGame();
 
   const [activeSectionId, setActiveSectionId] = useState<string>('map-section');
-  const [isMobileMenuOpen, setIsMobileMenuOpen] = useState<boolean>(false);
-  const [isDesktopActionOpen, setIsDesktopActionOpen] = useState<boolean>(false);
+  const [showExitConfirmation, setShowExitConfirmation] = useState(false);
 
   const headerBarRef = useRef<HTMLDivElement>(null);
-  const desktopActionRef = useRef<HTMLDivElement>(null);
   const manualScrollLockUntilRef = useRef<number>(0);
 
-  // Close mobile drawer when resizing to tablet/desktop, desktop action menu at wide widths, or on Escape / outside click
   useEffect(() => {
-    const handleResize = () => {
-      if (window.innerWidth >= 768) {
-        setIsMobileMenuOpen(false);
-      }
-      if (window.innerWidth >= 1440) {
-        setIsDesktopActionOpen(false);
-      }
+    if (!showExitConfirmation) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setShowExitConfirmation(false);
     };
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        setIsMobileMenuOpen(false);
-        setIsDesktopActionOpen(false);
-      }
-    };
-    const handlePointerDown = (e: MouseEvent) => {
-      if (desktopActionRef.current && !desktopActionRef.current.contains(e.target as Node)) {
-        setIsDesktopActionOpen(false);
-      }
-    };
-    window.addEventListener('resize', handleResize);
     window.addEventListener('keydown', handleKeyDown);
-    document.addEventListener('mousedown', handlePointerDown);
-    return () => {
-      window.removeEventListener('resize', handleResize);
-      window.removeEventListener('keydown', handleKeyDown);
-      document.removeEventListener('mousedown', handlePointerDown);
-    };
-  }, []);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [showExitConfirmation]);
 
   // Scroll-spy to highlight the currently visible section without overriding manual clicks mid-scroll
   useEffect(() => {
@@ -144,8 +117,6 @@ export const DashboardNavbar: React.FC = () => {
 
   const scrollToSection = (id: string) => {
     setActiveSectionId(id);
-    setIsMobileMenuOpen(false);
-    setIsDesktopActionOpen(false);
     manualScrollLockUntilRef.current = Date.now() + 750;
 
     const el = document.getElementById(id);
@@ -157,8 +128,6 @@ export const DashboardNavbar: React.FC = () => {
   };
 
   const handleQuickCardEntry = () => {
-    setIsMobileMenuOpen(false);
-    setIsDesktopActionOpen(false);
     openModal('QUICK_CARD_ENTRY', {
       playerId: claimTurnPlayer?.id || activePlayer?.id,
       rollerId: claimTurnPlayer?.id || undefined,
@@ -166,24 +135,9 @@ export const DashboardNavbar: React.FC = () => {
     });
   };
 
-  const handleOpenSettings = () => {
-    setIsMobileMenuOpen(false);
-    setIsDesktopActionOpen(false);
-    openModal('SETTINGS');
-  };
-
-  const handleNewGame = () => {
-    setIsMobileMenuOpen(false);
-    setIsDesktopActionOpen(false);
-    if (window.confirm('Mulai sesi pertandingan baru? Seluruh data gameplay sesi ini akan direset kembali ke setup awal.')) {
-      resetGame();
-    }
-  };
-
-  const handleEndGame = () => {
-    setIsMobileMenuOpen(false);
-    setIsDesktopActionOpen(false);
-    openModal('END_GAME');
+  const handleExitGame = () => {
+    resetGame(true);
+    setShowExitConfirmation(false);
   };
 
   const displayActivePlayer = activePlayer;
@@ -195,7 +149,7 @@ export const DashboardNavbar: React.FC = () => {
       ? 'Hanya pemain aktif atau Meja Bersama yang dapat mengoper giliran'
       : 'Pilih langsung pemain yang aktif jika diperlukan';
 
-  const gameDurationMinutes = settings.gameDurationMinutes || 30;
+  const gameDurationMinutes = settings.gameDurationMinutes || GAME_DURATION_MINUTES;
   const gameRemainingSeconds = Math.max(
     0,
     settings.gameTimerRemainingSeconds ?? gameDurationMinutes * 60
@@ -244,14 +198,14 @@ export const DashboardNavbar: React.FC = () => {
         >
           {gameTimerExpired ? (
             compact ? (
-              'HABIS'
+              '00:00'
             ) : desktopAdaptive ? (
               <>
-                <span className="xl:hidden">HABIS</span>
-                <span className="hidden xl:inline">WAKTU HABIS</span>
+                <span className="xl:hidden">00:00</span>
+                <span className="hidden xl:inline">00:00 • HABIS</span>
               </>
             ) : (
-              'WAKTU HABIS'
+              '00:00 • HABIS'
             )
           ) : (
             formattedGameTimer
@@ -313,6 +267,15 @@ export const DashboardNavbar: React.FC = () => {
               <div className="flex items-center gap-1 min-[376px]:gap-1.5 shrink-0">
                 <button
                   type="button"
+                  onClick={() => setShowExitConfirmation(true)}
+                  className="h-8 px-1.5 min-[376px]:px-2 rounded-xl bg-red-50 hover:bg-red-100 text-red-700 text-[10px] min-[420px]:text-[11px] font-extrabold transition border border-red-200 flex items-center gap-1 whitespace-nowrap active:scale-95"
+                  title="Keluar dari permainan"
+                >
+                  <LogOut className="w-3.5 h-3.5 shrink-0" />
+                  <span>Exit Game</span>
+                </button>
+                <button
+                  type="button"
                   onClick={handleQuickCardEntry}
                   className="h-8 px-2 min-[376px]:px-2.5 rounded-xl bg-[#253451] hover:bg-[#1C273D] text-[#F4CE70] text-[10px] min-[376px]:text-[11px] font-extrabold transition shadow-xs flex items-center gap-1 whitespace-nowrap active:scale-95"
                   title="Input cepat kode kartu fisik"
@@ -320,31 +283,6 @@ export const DashboardNavbar: React.FC = () => {
                   <QrCode className="w-3.5 h-3.5 shrink-0" />
                   <span className="min-[420px]:hidden">Input</span>
                   <span className="hidden min-[420px]:inline">Input Kartu</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={handleOpenSettings}
-                  className="hidden min-[376px]:inline-flex items-center justify-center w-8 h-8 rounded-xl bg-[#F8F5EC] hover:bg-[#EAE9E3] border border-[#EAE9E3] text-[#253451] transition active:scale-95"
-                  title="Pengaturan Permainan & Cadangan Data"
-                  aria-label="Pengaturan Permainan"
-                >
-                  <Settings className="w-4 h-4" />
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setIsMobileMenuOpen(prev => !prev)}
-                  className={`inline-flex items-center justify-center w-8 h-8 rounded-xl border transition active:scale-95 ${
-                    isMobileMenuOpen
-                      ? 'bg-[#253451] text-[#F4CE70] border-[#253451]'
-                      : 'bg-[#F8F5EC] hover:bg-[#EAE9E3] border-[#EAE9E3] text-[#253451]'
-                  }`}
-                  aria-expanded={isMobileMenuOpen}
-                  aria-controls="mobile-navbar-drawer"
-                  aria-label={isMobileMenuOpen ? 'Tutup menu aksi' : 'Buka menu aksi'}
-                >
-                  {isMobileMenuOpen ? <X className="w-4 h-4" /> : <Menu className="w-4 h-4" />}
                 </button>
               </div>
             </div>
@@ -521,6 +459,15 @@ export const DashboardNavbar: React.FC = () => {
               <div className="flex items-center gap-1 lg:gap-1 xl:gap-1.5 2xl:gap-2 shrink-0">
                 <button
                   type="button"
+                  onClick={() => setShowExitConfirmation(true)}
+                  className="px-2 lg:px-1.5 xl:px-2.5 py-1.5 rounded-xl bg-red-50 hover:bg-red-100 text-red-700 text-[10.5px] lg:text-[10px] xl:text-[11px] font-extrabold transition border border-red-200 flex items-center gap-1 whitespace-nowrap shrink-0 active:scale-95"
+                  title="Keluar dari permainan"
+                >
+                  <LogOut className="w-3.5 h-3.5 shrink-0" />
+                  <span>Exit Game</span>
+                </button>
+                <button
+                  type="button"
                   onClick={handleQuickCardEntry}
                   className="px-2 lg:px-1.5 xl:px-2.5 py-1.5 rounded-xl bg-[#253451] hover:bg-[#1C273D] text-[#F4CE70] text-[10.5px] lg:text-[10px] xl:text-[11px] font-extrabold transition shadow-xs flex items-center gap-1 lg:gap-0.5 xl:gap-1 whitespace-nowrap shrink-0 active:scale-95"
                   title="Input cepat kode kartu fisik (Policy, Crisis, Opportunity, Mission)"
@@ -528,171 +475,57 @@ export const DashboardNavbar: React.FC = () => {
                   <QrCode className="w-3.5 h-3.5 lg:w-3 lg:h-3 xl:w-3.5 xl:h-3.5 shrink-0" />
                   <span>Input Kartu</span>
                 </button>
-
-                {/* Inline New Game (1440px+, earlier widths use the compact dropdown) */}
-                <button
-                  type="button"
-                  onClick={handleNewGame}
-                  className="hidden min-[1440px]:flex px-1.5 xl:px-2 2xl:px-2.5 py-1.5 rounded-xl bg-[#F8F5EC] hover:bg-[#EAE9E3] border border-[#EAE9E3] text-[#253451] font-extrabold text-[10px] xl:text-[11px] uppercase tracking-tight 2xl:tracking-wide transition shadow-2xs items-center gap-0.5 xl:gap-1 whitespace-nowrap shrink-0 active:scale-95"
-                  title="Mulai Sesi Pertandingan Baru"
-                >
-                  <RotateCcw className="w-3.5 h-3.5 text-[#EF956F] shrink-0" />
-                  <span>New Game</span>
-                </button>
-
-                {/* Inline Settings (1280px+) */}
-                <button
-                  type="button"
-                  onClick={handleOpenSettings}
-                  className="hidden xl:flex items-center gap-1 p-1.5 2xl:px-2.5 2xl:py-1.5 rounded-xl bg-[#F8F5EC] hover:bg-[#EAE9E3] border border-[#EAE9E3] text-[#253451] font-extrabold text-[11px] transition shrink-0 whitespace-nowrap active:scale-95"
-                  title="Pengaturan Permainan & Cadangan Data"
-                  aria-label="Pengaturan Permainan"
-                >
-                  <Settings className="w-4 h-4 shrink-0" />
-                  <span className="hidden min-[1600px]:inline">Pengaturan</span>
-                </button>
-
-                {/* Inline End Game (1440px+, earlier widths use the compact dropdown) */}
-                <button
-                  type="button"
-                  onClick={handleEndGame}
-                  className="hidden min-[1440px]:flex px-1.5 xl:px-2 2xl:px-2.5 py-1.5 rounded-xl bg-red-600 hover:bg-red-700 text-white font-extrabold text-[10px] xl:text-[11px] uppercase tracking-tight 2xl:tracking-wide transition shadow-xs items-center gap-0.5 xl:gap-1 whitespace-nowrap shrink-0 active:scale-95"
-                  title="Akhiri pertandingan dan hitung pemenang"
-                >
-                  <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-                  <span className="min-[1600px]:hidden">Akhiri</span>
-                  <span className="hidden min-[1600px]:inline">Akhiri Permainan</span>
-                </button>
-
-                {/* Compact Action Dropdown for 768px–1439px (keeps the laptop navbar balanced and inside the viewport) */}
-                <div ref={desktopActionRef} className="relative min-[1440px]:hidden shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => setIsDesktopActionOpen(prev => !prev)}
-                    aria-expanded={isDesktopActionOpen}
-                    aria-haspopup="menu"
-                    aria-controls="desktop-navbar-actions-menu"
-                    aria-label="Menu kontrol permainan"
-                    title="Menu New Game, Pengaturan & Akhiri Permainan"
-                    className={`h-[30px] px-2 rounded-xl border text-[10.5px] xl:text-[11px] font-extrabold transition flex items-center gap-1 whitespace-nowrap active:scale-95 ${
-                      isDesktopActionOpen
-                        ? 'bg-[#253451] text-[#F4CE70] border-[#253451]'
-                        : 'bg-[#F8F5EC] hover:bg-[#EAE9E3] border-[#EAE9E3] text-[#253451]'
-                    }`}
-                  >
-                    <Menu className="w-3.5 h-3.5 shrink-0" />
-                    <span className="hidden md:inline">Menu</span>
-                    <ChevronDown className={`w-3 h-3 shrink-0 transition-transform ${isDesktopActionOpen ? 'rotate-180' : ''}`} />
-                  </button>
-
-                  {isDesktopActionOpen && (
-                    <div
-                      id="desktop-navbar-actions-menu"
-                      role="menu"
-                      className="absolute right-0 mt-1.5 w-52 rounded-2xl bg-white border border-[#E4E1D7] shadow-soft-lg p-1.5 space-y-1 z-50 navbar-drawer-enter"
-                    >
-                      <button
-                        type="button"
-                        role="menuitem"
-                        onClick={handleNewGame}
-                        className="w-full px-2.5 py-2 rounded-xl text-left text-xs font-extrabold text-[#253451] hover:bg-[#F8F5EC] transition flex items-center gap-2"
-                      >
-                        <RotateCcw className="w-3.5 h-3.5 text-[#EF956F] shrink-0" />
-                        <span>New Game</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        role="menuitem"
-                        onClick={handleOpenSettings}
-                        className="w-full xl:hidden px-2.5 py-2 rounded-xl text-left text-xs font-extrabold text-[#253451] hover:bg-[#F8F5EC] transition flex items-center gap-2"
-                      >
-                        <Settings className="w-3.5 h-3.5 text-[#253451]/80 shrink-0" />
-                        <span>Pengaturan</span>
-                      </button>
-
-                      <div className="my-1 h-px bg-[#EAE9E3]" />
-
-                      <button
-                        type="button"
-                        role="menuitem"
-                        onClick={handleEndGame}
-                        className="w-full px-2.5 py-2 rounded-xl text-left text-xs font-extrabold text-red-700 bg-red-50/70 hover:bg-red-100 transition flex items-center gap-2"
-                      >
-                        <AlertTriangle className="w-3.5 h-3.5 text-red-600 shrink-0" />
-                        <span>Akhiri Permainan</span>
-                      </button>
-                    </div>
-                  )}
-                </div>
               </div>
             </div>
           </div>
         </div>
 
-        {/* =================================================================
-            MOBILE HAMBURGER DROPDOWN (Aksi Permainan & Pengaturan)
-           ================================================================= */}
-        {isMobileMenuOpen && (
-          <div
-            id="mobile-navbar-drawer"
-            className="md:hidden w-full bg-white border-b border-[#E4E1D7] shadow-soft-md px-3 py-3 space-y-3 navbar-drawer-enter"
-          >
-            <div className="flex items-center justify-between text-[10px] font-extrabold uppercase tracking-wider text-[#253451]/60 px-0.5">
-              <span>Aksi &amp; Kontrol Permainan</span>
-              <span className="font-mono">
-                Round #{settings.currentRound} • Giliran #{settings.currentTurn || 1}
-              </span>
-            </div>
-
-            <div className="grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                onClick={handleQuickCardEntry}
-                className="min-h-[42px] px-3 py-2 rounded-xl bg-[#253451] hover:bg-[#1C273D] text-[#F4CE70] text-xs font-extrabold transition shadow-xs flex items-center justify-center gap-1.5 active:scale-95"
-              >
-                <QrCode className="w-4 h-4 shrink-0" />
-                <span>Input Kartu</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={handleOpenSettings}
-                className="min-h-[42px] px-3 py-2 rounded-xl bg-[#F8F5EC] hover:bg-[#EAE9E3] border border-[#EAE9E3] text-[#253451] text-xs font-extrabold transition flex items-center justify-center gap-1.5 active:scale-95"
-              >
-                <Settings className="w-4 h-4 shrink-0" />
-                <span>Pengaturan</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={handleNewGame}
-                className="min-h-[42px] px-3 py-2 rounded-xl bg-[#F8F5EC] hover:bg-[#EAE9E3] border border-[#EAE9E3] text-[#253451] text-xs font-extrabold transition flex items-center justify-center gap-1.5 active:scale-95"
-              >
-                <RotateCcw className="w-4 h-4 text-[#EF956F] shrink-0" />
-                <span>New Game</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={handleEndGame}
-                className="min-h-[42px] px-3 py-2 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-extrabold transition shadow-xs flex items-center justify-center gap-1.5 active:scale-95"
-              >
-                <AlertTriangle className="w-4 h-4 shrink-0" />
-                <span>Akhiri Permainan</span>
-              </button>
-            </div>
-          </div>
-        )}
       </header>
 
-      {/* Mobile Dropdown Backdrop (closes dropdown cleanly when tapping outside) */}
-      {isMobileMenuOpen && (
+      {showExitConfirmation && (
         <div
-          aria-hidden="true"
-          onClick={() => setIsMobileMenuOpen(false)}
-          className="fixed inset-0 z-30 bg-[#253451]/25 backdrop-blur-[1px] md:hidden"
-        />
+          className="fixed inset-0 z-[100] flex items-center justify-center bg-[#172238]/60 p-4 backdrop-blur-sm"
+          role="presentation"
+          onMouseDown={event => {
+            if (event.target === event.currentTarget) setShowExitConfirmation(false);
+          }}
+        >
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="exit-game-title"
+            className="w-full max-w-md rounded-3xl border border-[#EAE9E3] bg-white p-5 shadow-2xl sm:p-6"
+          >
+            <div className="mb-4 flex items-center gap-3">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl border border-red-200 bg-red-50 text-red-600">
+                <LogOut className="h-5 w-5" />
+              </div>
+              <h2 id="exit-game-title" className="font-display text-lg font-black text-[#253451]">
+                Exit Game
+              </h2>
+            </div>
+            <p className="text-sm font-medium leading-relaxed text-[#253451]/75">
+              Are you sure you want to leave this game?
+            </p>
+            <div className="mt-6 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+              <button
+                type="button"
+                onClick={() => setShowExitConfirmation(false)}
+                className="rounded-xl border border-[#EAE9E3] bg-[#F8F5EC] px-4 py-2.5 text-sm font-extrabold text-[#253451] transition hover:bg-[#EAE9E3]"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleExitGame}
+                className="flex items-center justify-center gap-2 rounded-xl bg-red-600 px-4 py-2.5 text-sm font-extrabold text-white transition hover:bg-red-700"
+              >
+                <LogOut className="h-4 w-4" />
+                Exit Game
+              </button>
+            </div>
+          </section>
+        </div>
       )}
     </>
   );

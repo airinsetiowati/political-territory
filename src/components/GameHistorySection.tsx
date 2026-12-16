@@ -66,10 +66,10 @@ export const GameHistorySection: React.FC = () => {
   return (
     <section
       id="history-section"
-      className="flex-1 min-h-0 bg-white rounded-3xl border border-[#EAE9E3] shadow-soft-sm p-3.5 sm:p-4 flex flex-col gap-2.5 overflow-hidden"
+      className="flex-1 min-h-0 min-w-0 bg-white rounded-3xl border border-[#EAE9E3] shadow-soft-sm p-3.5 sm:p-4 flex flex-col gap-2.5 overflow-hidden lg:h-[320px] lg:flex-none lg:mt-auto lg:p-3 lg:gap-2"
     >
       {/* Header (Pinned above scroll area) */}
-      <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[#EAE9E3] shrink-0">
+      <div className="flex items-center justify-between gap-2 pb-2 border-b border-[#EAE9E3] shrink-0">
         <div className="flex items-center gap-2 min-w-0">
           <div className="w-7 h-7 rounded-xl bg-[#F8F5EC] border border-[#EAE9E3] flex items-center justify-center shrink-0">
             <History className="w-3.5 h-3.5 text-[#D9A732]" />
@@ -84,8 +84,8 @@ export const GameHistorySection: React.FC = () => {
           </div>
         </div>
 
-        <div className="flex items-center gap-2 ml-auto">
-          <span className="text-[10px] font-mono font-bold text-[#253451]/60 bg-[#F8F5EC] border border-[#EAE9E3] px-2 py-1 rounded-xl">
+        <div className="flex items-center gap-1.5 ml-auto shrink-0">
+          <span className="text-[10px] font-mono font-bold text-[#253451]/60 bg-[#F8F5EC] border border-[#EAE9E3] px-2 py-1 rounded-xl whitespace-nowrap">
             {filteredLogs.length}/{logs.length} Aktivitas
           </span>
           <button
@@ -108,7 +108,7 @@ export const GameHistorySection: React.FC = () => {
       )}
 
       {/* Filter and Search Controls (Pinned above scroll area) */}
-      <div className="flex flex-col sm:flex-row sm:items-center gap-1.5 shrink-0">
+      <div className="flex flex-col sm:flex-row sm:items-center gap-1.5 shrink-0 lg:gap-1">
         <div className="relative flex-1 min-w-[150px]">
           <input
             type="text"
@@ -120,11 +120,11 @@ export const GameHistorySection: React.FC = () => {
           <Search className="w-3.5 h-3.5 text-[#253451]/40 absolute left-2.5 top-2" />
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-1.5 min-w-0 lg:flex-nowrap">
           <select
             value={filterType}
             onChange={e => setFilterType(e.target.value)}
-            className="flex-1 sm:flex-none bg-[#F8F5EC] border border-[#EAE9E3] rounded-xl px-2.5 py-1.5 text-[10px] font-bold text-[#253451] outline-none cursor-pointer"
+            className="flex-1 min-w-0 sm:flex-none lg:flex-1 lg:min-w-0 bg-[#F8F5EC] border border-[#EAE9E3] rounded-xl px-2 py-1.5 text-[10px] lg:text-[10px] font-bold text-[#253451] outline-none cursor-pointer"
           >
             <option value="all">Semua Tipe Aksi</option>
             <option value="dice">🎲 Lemparan Dadu</option>
@@ -139,7 +139,7 @@ export const GameHistorySection: React.FC = () => {
           <select
             value={filterPlayer}
             onChange={e => setFilterPlayer(e.target.value)}
-            className="flex-1 sm:flex-none bg-[#F8F5EC] border border-[#EAE9E3] rounded-xl px-2.5 py-1.5 text-[10px] font-bold text-[#253451] outline-none cursor-pointer"
+            className="flex-1 min-w-0 sm:flex-none lg:flex-1 lg:min-w-0 bg-[#F8F5EC] border border-[#EAE9E3] rounded-xl px-2 py-1.5 text-[10px] lg:text-[10px] font-bold text-[#253451] outline-none cursor-pointer"
           >
             <option value="all">Semua Pemain</option>
             {players.map(p => (
@@ -147,7 +147,7 @@ export const GameHistorySection: React.FC = () => {
             ))}
           </select>
 
-          <span className="inline-flex items-center gap-1 text-[10px] font-mono font-bold text-[#253451]/55 px-1 shrink-0">
+          <span className="inline-flex items-center gap-1 text-[10px] font-mono font-bold text-[#253451]/55 px-1 shrink-0 whitespace-nowrap">
             <span className="w-1.5 h-1.5 rounded-full bg-[#73B77A]" />
             <span>Terbaru</span>
           </span>
@@ -155,7 +155,7 @@ export const GameHistorySection: React.FC = () => {
       </div>
 
       {/* Log Feed List (Internal Scroll) */}
-      <div className="flex-1 min-h-[180px] max-h-[320px] lg:min-h-0 lg:max-h-none overflow-y-auto space-y-1.5 pr-1">
+      <div className="flex-1 min-h-[180px] max-h-[320px] lg:min-h-0 lg:max-h-none overflow-y-auto overflow-x-hidden overscroll-contain space-y-1.5 pr-1 [scrollbar-gutter:stable]">
         {filteredLogs.length === 0 ? (
           <div className="h-full min-h-[140px] lg:min-h-0 flex flex-col items-center justify-center text-center px-4 py-6 text-xs text-[#253451]/50 font-medium bg-[#F8F5EC] rounded-2xl border border-dashed border-[#EAE9E3]">
             <History className="w-6 h-6 text-[#253451]/20 mb-2" />
@@ -165,7 +165,7 @@ export const GameHistorySection: React.FC = () => {
           filteredLogs.map(l => (
             <div
               key={l.id}
-              className="p-2 bg-[#F8F5EC] rounded-xl border border-[#EAE9E3] hover:border-[#253451]/20 transition flex items-start gap-2"
+              className="p-2 bg-[#F8F5EC] rounded-xl border border-[#EAE9E3] hover:border-[#253451]/20 transition flex items-start gap-2 min-w-0"
             >
               <div className="w-6 h-6 rounded-lg bg-white border border-[#EAE9E3] flex items-center justify-center shrink-0 mt-0.5">
                 {getLogIcon(l.type)}
@@ -173,34 +173,37 @@ export const GameHistorySection: React.FC = () => {
 
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-1.5 flex-wrap">
-                  <span className="text-[9px] font-mono text-[#253451]/45">{l.timestamp}</span>
-                  <span className="text-[9px] font-mono font-bold text-[#253451]/70 bg-white border border-[#EAE9E3] px-1 rounded">
+                  <span className="text-[9px] lg:text-[10px] font-mono text-[#253451]/45">{l.timestamp}</span>
+                  <span className="text-[9px] lg:text-[10px] font-mono font-bold text-[#253451]/70 bg-white border border-[#EAE9E3] px-1 rounded">
                     R#{l.round}
                   </span>
                   {l.playerName && (
-                    <span className="text-[9px] font-black text-[#253451]">
+                    <span className="text-[9px] lg:text-[10px] font-black text-[#253451] break-words">
                       {l.playerName}
                     </span>
                   )}
                   {l.cardCode && (
-                    <span className="text-[9px] font-mono font-extrabold text-[#EF956F]">
+                    <span className="text-[9px] lg:text-[10px] font-mono font-extrabold text-[#EF956F]">
                       {l.cardCode}
                     </span>
                   )}
                   {l.diceValue !== undefined && (
-                    <span className="text-[9px] font-mono font-black text-indigo-700 bg-indigo-50 border border-indigo-200 px-1 rounded inline-flex items-center gap-0.5">
+                    <span className="text-[9px] lg:text-[10px] font-mono font-black text-indigo-700 bg-indigo-50 border border-indigo-200 px-1 rounded inline-flex items-center gap-0.5">
                       <Dices className="w-2.5 h-2.5" />
                       <span>{l.diceValue}</span>
                     </span>
                   )}
                 </div>
-                <div className="text-[#253451] font-medium text-[11px] leading-snug mt-0.5 break-words">
+                <div
+                  className="text-[#253451] font-medium text-[11px] leading-snug mt-0.5 break-words line-clamp-2"
+                  title={l.description}
+                >
                   {l.description}
                 </div>
               </div>
 
               {(l.gbChange !== undefined && l.gbChange !== 0) || (l.pointChange !== undefined && l.pointChange !== 0) ? (
-                <div className="flex flex-col items-end gap-0.5 font-mono text-[10px] font-extrabold shrink-0">
+                <div className="flex flex-col items-end gap-0.5 font-mono text-[10px] font-extrabold shrink-0 whitespace-nowrap">
                   {l.gbChange !== undefined && l.gbChange !== 0 && (
                     <span className={l.gbChange > 0 ? 'text-[#2e6d34]' : 'text-[#EF4444]'}>
                       {l.gbChange > 0 ? `+${l.gbChange}` : l.gbChange} GB

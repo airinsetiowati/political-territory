@@ -1,27 +1,19 @@
 import React from 'react';
-import {
-  Play,
-  Pause,
-  RotateCcw,
-  Clock,
-  Coins
-} from 'lucide-react';
+import { Clock, Coins, MapPin, Sparkles } from 'lucide-react';
 import { useGame } from '../context/GameContext';
 import { formatEconomicInterval } from '../utils/incomeFormat';
+import { ECONOMIC_INTERVAL_SECONDS } from '../data/gameConfig';
+import { CATEGORY_NAMES } from '../utils/categoryAssets';
 
 export const EconomicTimerSection: React.FC = () => {
   const {
     settings,
-    pauseGame,
-    resumeGame,
-    resetEconomicTimer,
-    triggerEconomicRound,
-    setEconomicInterval,
     players,
+    activePlayer,
     calculatePlayerIncome
   } = useGame();
 
-  const totalSecs = settings.economicIntervalSeconds || 300;
+  const totalSecs = ECONOMIC_INTERVAL_SECONDS;
   const intervalLabel = formatEconomicInterval(totalSecs);
   const remainingSecs = Math.max(0, settings.timerRemainingSeconds ?? totalSecs);
   const progressPercent = Math.min(100, Math.max(0, ((totalSecs - remainingSecs) / totalSecs) * 100));
@@ -31,14 +23,12 @@ export const EconomicTimerSection: React.FC = () => {
   const formattedTime = `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
 
   const totalProjectedPayout = players.reduce((sum, p) => sum + calculatePlayerIncome(p).totalIncome, 0);
+  const isMatchActive = settings.status === 'active' && !settings.gameTimerExpired;
 
-  const durationOptions = [
-    { label: '1m', seconds: 60 },
-    { label: '3m', seconds: 180 },
-    { label: '5m', seconds: 300 },
-    { label: '10m', seconds: 600 },
-    { label: '15m', seconds: 900 },
-  ];
+  const incomePlayer = activePlayer || players[0];
+  const incomeBreakdown = incomePlayer ? calculatePlayerIncome(incomePlayer) : null;
+  const territoryLines = incomeBreakdown?.territoryIncomeLines ?? [];
+  const opportunityLines = incomeBreakdown?.opportunityIncomeLines ?? [];
 
   return (
     <section id="timer-section" className="bg-white rounded-3xl border border-[#EAE9E3] shadow-soft-sm p-3.5 sm:p-4 flex flex-col gap-2.5">
@@ -63,7 +53,7 @@ export const EconomicTimerSection: React.FC = () => {
         </span>
       </div>
 
-      {/* Main Countdown Display & Duration */}
+      {/* Main Countdown Display */}
       <div className="bg-[#F8F5EC] border border-[#EAE9E3] rounded-2xl p-3 flex flex-wrap sm:flex-nowrap items-center justify-between gap-3">
         <div className="min-w-0">
           <div className="flex items-baseline gap-1.5">
@@ -84,28 +74,15 @@ export const EconomicTimerSection: React.FC = () => {
         <div className="flex flex-col items-end gap-1.5 shrink-0 ml-auto">
           <div className="flex items-center gap-1.5 bg-white px-2.5 py-1 rounded-lg border border-[#EAE9E3]">
             <span className={`w-2 h-2 rounded-full ${
-              settings.isTimerRunning ? 'bg-[#10B981] animate-pulse' : 'bg-amber-400'
+              !isMatchActive ? 'bg-red-400' : settings.isTimerRunning ? 'bg-[#10B981] animate-pulse' : 'bg-amber-400'
             }`} />
             <span className="text-[10px] font-extrabold uppercase tracking-wider text-[#253451]">
-              {settings.isTimerRunning ? 'Berjalan' : 'Dijeda'}
+              {!isMatchActive ? 'Berakhir' : settings.isTimerRunning ? 'Berjalan' : 'Dijeda'}
             </span>
           </div>
-
-          <div className="flex items-center bg-white rounded-lg border border-[#EAE9E3] p-0.5">
-            {durationOptions.map(opt => (
-              <button
-                key={opt.seconds}
-                type="button"
-                onClick={() => setEconomicInterval(opt.seconds)}
-                className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-bold transition ${
-                  totalSecs === opt.seconds
-                    ? 'bg-[#253451] text-white shadow-xs'
-                    : 'text-[#253451]/60 hover:text-[#253451]'
-                }`}
-              >
-                {opt.label}
-              </button>
-            ))}
+          <div className="flex items-center gap-1 text-[10px] font-bold text-[#253451]/55">
+            <Coins className="w-3 h-3 text-[#D9A732]" />
+            <span>Otomatis</span>
           </div>
         </div>
       </div>
@@ -118,50 +95,116 @@ export const EconomicTimerSection: React.FC = () => {
         />
       </div>
 
-      {/* Controls Bar */}
-      <div className="flex flex-wrap items-center gap-2">
-        {settings.isTimerRunning ? (
-          <button
-            type="button"
-            onClick={pauseGame}
-            className="flex-1 py-2 px-3 rounded-xl bg-amber-100 hover:bg-amber-200 text-amber-900 border border-amber-300 font-extrabold text-[11px] uppercase tracking-wider transition flex items-center justify-center gap-1.5 shadow-2xs"
-            title="Jeda jalannya timer ekonomi"
-          >
-            <Pause className="w-3.5 h-3.5 shrink-0" />
-            <span>Jeda</span>
-          </button>
-        ) : (
-          <button
-            type="button"
-            onClick={resumeGame}
-            className="flex-1 py-2 px-3 rounded-xl bg-[#253451] hover:bg-[#1C273D] text-white font-extrabold text-[11px] uppercase tracking-wider transition flex items-center justify-center gap-1.5 shadow-2xs"
-            title="Lanjutkan timer ekonomi"
-          >
-            <Play className="w-3.5 h-3.5 text-[#F4CE70] shrink-0" />
-            <span>{remainingSecs < totalSecs ? 'Lanjutkan' : 'Mulai'}</span>
-          </button>
-        )}
+      {/* Income Breakdown for Active Player */}
+      {incomePlayer && incomeBreakdown && (
+        <div className="bg-[#F8F5EC] border border-[#EAE9E3] rounded-2xl p-3 space-y-2.5">
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <span className="text-[10px] font-display font-black text-[#253451] uppercase tracking-wide">
+              Rincian Pendapatan Siklus Berikutnya
+            </span>
+            <span className="text-[10px] font-bold text-[#253451]/70">
+              Pemain: <span className="font-black text-[#253451]">{incomePlayer.name}</span>
+            </span>
+          </div>
 
-        <button
-          type="button"
-          onClick={resetEconomicTimer}
-          className="py-2 px-2.5 rounded-xl bg-[#F8F5EC] hover:bg-[#EAE9E3] border border-[#EAE9E3] text-[#253451] font-extrabold text-[11px] uppercase tracking-wider transition flex items-center gap-1 shadow-2xs"
-          title="Reset sisa waktu timer"
-        >
-          <RotateCcw className="w-3.5 h-3.5 shrink-0 text-[#253451]/70" />
-          <span>Reset</span>
-        </button>
+          {/* Base income per owned territory */}
+          <div className="bg-white border border-[#EAE9E3] rounded-xl p-2.5 space-y-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[10px] font-extrabold uppercase tracking-wider text-[#253451]/70 flex items-center gap-1">
+                <MapPin className="w-3 h-3 text-[#EF956F]" />
+                <span>Pendapatan Dasar Wilayah</span>
+              </span>
+              <span className="font-mono text-[11px] font-black text-[#253451]">
+                +{incomeBreakdown.baseIncome} GB
+              </span>
+            </div>
 
-        <button
-          type="button"
-          onClick={triggerEconomicRound}
-          className="flex-1 py-2 px-3 rounded-xl bg-[#73B77A] hover:bg-[#5fa366] text-white font-extrabold text-[11px] uppercase tracking-wider transition flex items-center justify-center gap-1.5 shadow-2xs whitespace-nowrap"
-          title="Segera proses pembagian income wilayah"
-        >
-          <Coins className="w-3.5 h-3.5 shrink-0" />
-          <span>Bagikan Income</span>
-        </button>
-      </div>
+            {territoryLines.length === 0 ? (
+              <div className="text-[10px] font-medium text-[#253451]/55">
+                Belum ada wilayah yang dikuasai.
+              </div>
+            ) : (
+              <ul className="space-y-1">
+                {territoryLines.map(line => (
+                  <li
+                    key={line.territoryId}
+                    className="flex items-center justify-between gap-2 text-[10px] font-bold text-[#253451]"
+                  >
+                    <span className="truncate">
+                      {line.territoryName}
+                      <span className="ml-1 font-mono text-[9px] font-extrabold text-[#253451]/50">
+                        {line.territoryCode} • {CATEGORY_NAMES[line.category]}
+                      </span>
+                    </span>
+                    <span className="font-mono text-[10px] font-black text-[#2e6d34] shrink-0">
+                      +{line.baseIncome} GB
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+
+          {/* Opportunity Buffs */}
+          <div className="bg-white border border-[#EAE9E3] rounded-xl p-2.5 space-y-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[10px] font-extrabold uppercase tracking-wider text-[#253451]/70 flex items-center gap-1">
+                <Sparkles className="w-3 h-3 text-amber-500" />
+                <span>Opportunity Buff</span>
+              </span>
+              <span className="font-mono text-[11px] font-black text-amber-800">
+                +{incomeBreakdown.opportunityIncome} GB
+              </span>
+            </div>
+
+            {opportunityLines.length === 0 ? (
+              <div className="text-[10px] font-medium text-[#253451]/55">
+                Tidak ada Opportunity Buff aktif. Pendapatan dasar saja.
+              </div>
+            ) : (
+              <ul className="space-y-1.5">
+                {opportunityLines.map(line => (
+                  <li
+                    key={`${line.source}-${line.id}-${line.code}`}
+                    className="flex items-start justify-between gap-2 text-[10px] font-bold text-[#253451]"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1 flex-wrap">
+                        <span className="font-mono text-[9px] font-black text-amber-800 bg-amber-50 border border-amber-200 px-1.5 py-0.5 rounded">
+                          {line.code}
+                        </span>
+                        <span className="truncate">{line.title}</span>
+                      </div>
+                      <div className="text-[9px] font-bold text-[#253451]/55 mt-0.5">
+                        {line.source === 'territory' && line.targetTerritoryName
+                          ? `Wilayah: ${line.targetTerritoryName}`
+                          : 'Skala umum'}
+                        {' • '}
+                        {line.isPermanent
+                          ? 'Permanen'
+                          : `${line.remainingCycles ?? 0} siklus tersisa`}
+                      </div>
+                    </div>
+                    <span className="font-mono text-[10px] font-black text-amber-800 shrink-0">
+                      +{line.incomeBonus} GB
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+
+          {/* Next Cycle Total */}
+          <div className="flex items-center justify-between gap-2 bg-[#253451] text-white rounded-xl px-3 py-2">
+            <span className="text-[10px] font-extrabold uppercase tracking-wider">
+              Total Pendapatan Siklus Berikutnya
+            </span>
+            <span className="font-mono text-sm font-black text-[#F4CE70] shrink-0">
+              +{incomeBreakdown.totalIncome} GB
+            </span>
+          </div>
+        </div>
+      )}
     </section>
   );
 };

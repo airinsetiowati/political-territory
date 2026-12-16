@@ -1,6 +1,7 @@
-import { EconomyConfig, Player, Territory } from '../types/game';
+import { EconomyConfig, Player, Territory, TerritoryCategory } from '../types/game';
+import { ECONOMIC_INTERVAL_SECONDS } from '../data/gameConfig';
 
-const DEFAULT_INTERVAL_SECONDS = 300;
+const DEFAULT_INTERVAL_SECONDS = ECONOMIC_INTERVAL_SECONDS;
 
 /**
  * Formats an economic interval (in seconds) into a human-readable Indonesian
@@ -80,16 +81,57 @@ export function getTerritoryBasePoints(
   return catConfig ? catConfig.basePoints : territory.basePoints;
 }
 
+export interface TerritoryIncomeLine {
+  territoryId: string;
+  territoryCode: string;
+  territoryName: string;
+  category: TerritoryCategory;
+  baseIncome: number;
+}
+
+export interface OpportunityIncomeLine {
+  id: string;
+  code: string;
+  title: string;
+  incomeBonus: number;
+  source: 'territory' | 'general';
+  targetTerritoryId?: string;
+  targetTerritoryName?: string;
+  targetCategory?: TerritoryCategory;
+  remainingCycles?: number;
+  isPermanent?: boolean;
+}
+
 export interface PlayerIncomeBreakdown {
   baseIncome: number;
   territoryBonusIncome: number;
   opportunityIncome: number;
   totalIncome: number;
+  territoryIncomeLines: TerritoryIncomeLine[];
+  opportunityIncomeLines: OpportunityIncomeLine[];
+}
+
+function opportunityDedupeKey(code?: string, title?: string): string {
+  return (code || title || '').trim().toUpperCase();
+}
+
+function isBonusStillActive(bonus: {
+  isPermanent?: boolean;
+  remainingCycles?: number;
+}): boolean {
+  return Boolean(
+    bonus.isPermanent ||
+    bonus.remainingCycles === undefined ||
+    bonus.remainingCycles > 0
+  );
 }
 
 /**
  * Pure income calculation for a single player across all territories owned
  * strictly by `t.ownerId === player.id` plus active Opportunity bonuses.
+ *
+ * Returns both totals and a detailed breakdown (per territory base income and
+ * individual Opportunity buffs) for the Economy Cycle information panel.
  */
 export function computePlayerIncome(
   player: Player,
@@ -97,27 +139,73 @@ export function computePlayerIncome(
   economyConfig: EconomyConfig
 ): PlayerIncomeBreakdown {
   const ownedTerrs = territories.filter(t => t.ownerId === player.id);
-  let baseIncome = 0;
+  const seenOpportunityKeys = new Set<string>();
+
+  const territoryIncomeLines: TerritoryIncomeLine[] = ownedTerrs.map(t => ({
+    territoryId: t.id,
+    territoryCode: t.code,
+    territoryName: t.name,
+    category: t.category,
+    baseIncome: getTerritoryBaseIncome(t, economyConfig),
+  }));
+  const baseIncome = territoryIncomeLines.reduce((sum, line) => sum + line.baseIncome, 0);
+
+  const opportunityIncomeLines: OpportunityIncomeLine[] = [];
   let territoryBonusIncome = 0;
 
+  // Territory-targeted Opportunities are stored on the target territory's
+  // activeBonuses. Deduplicate by card code so the same buff can never count
+  // twice, even if legacy/duplicated records exist.
   ownedTerrs.forEach(t => {
-    baseIncome += getTerritoryBaseIncome(t, economyConfig);
-    const bonusSum = (t.activeBonuses || []).reduce(
-      (bSum, b) => bSum + (b.incomeBonus || 0),
-      0
-    );
-    territoryBonusIncome += bonusSum;
+    (t.activeBonuses || []).forEach(bonus => {
+      const incomeBonus = Number(bonus.incomeBonus) || 0;
+      if (incomeBonus <= 0 || !isBonusStillActive(bonus)) return;
+
+      const dedupeKey = opportunityDedupeKey(bonus.sourceCardCode, bonus.sourceTitle);
+      if (dedupeKey && seenOpportunityKeys.has(dedupeKey)) return;
+      if (dedupeKey) seenOpportunityKeys.add(dedupeKey);
+
+      opportunityIncomeLines.push({
+        id: bonus.id,
+        code: bonus.sourceCardCode || '-',
+        title: bonus.sourceTitle || 'Opportunity Buff',
+        incomeBonus,
+        source: 'territory',
+        targetTerritoryId: t.id,
+        targetTerritoryName: t.name,
+        targetCategory: t.category,
+        remainingCycles: bonus.remainingCycles,
+        isPermanent: bonus.isPermanent,
+      });
+      territoryBonusIncome += incomeBonus;
+    });
   });
 
-  // Only non-territory Opportunities are summed here because territory-targeted
-  // Opportunities are already stored in `territory.activeBonuses`.
-  const generalOpportunityIncome = (player.activeOpportunities || []).reduce(
-    (sum, opp) => {
-      if (opp.targetTerritoryId) return sum;
-      return sum + (opp.recurringGB || 0);
-    },
-    0
-  );
+  // General-scope Opportunities live on the player. Territory-targeted
+  // Opportunities are intentionally skipped here because they are already
+  // represented by the target territory's activeBonuses above.
+  let generalOpportunityIncome = 0;
+  (player.activeOpportunities || []).forEach(opp => {
+    if (opp.targetTerritoryId) return;
+    const recurringGB = Number(opp.recurringGB) || 0;
+    if (recurringGB <= 0 || !isBonusStillActive(opp)) return;
+
+    const dedupeKey = opportunityDedupeKey(opp.code, opp.title);
+    if (dedupeKey && seenOpportunityKeys.has(dedupeKey)) return;
+    if (dedupeKey) seenOpportunityKeys.add(dedupeKey);
+
+    opportunityIncomeLines.push({
+      id: opp.id,
+      code: opp.code,
+      title: opp.title,
+      incomeBonus: recurringGB,
+      source: 'general',
+      targetCategory: opp.targetCategory,
+      remainingCycles: opp.remainingCycles,
+      isPermanent: opp.isPermanent,
+    });
+    generalOpportunityIncome += recurringGB;
+  });
 
   const totalOpportunityIncome = territoryBonusIncome + generalOpportunityIncome;
   const totalIncome = baseIncome + totalOpportunityIncome;
@@ -127,5 +215,7 @@ export function computePlayerIncome(
     territoryBonusIncome,
     opportunityIncome: totalOpportunityIncome,
     totalIncome,
+    territoryIncomeLines,
+    opportunityIncomeLines,
   };
 }

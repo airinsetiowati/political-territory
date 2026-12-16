@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { 
   X, 
   Target, 
@@ -6,11 +6,12 @@ import {
   AlertTriangle, 
   Coins, 
   Award, 
-  ArrowRight
+  Lock
 } from 'lucide-react';
 import { useGame } from '../context/GameContext';
 import { MissionCard } from '../types/game';
 import { getCardAsset, EVENT_CARD_BACK } from '../utils/cardAssets';
+import { evaluateMissionCondition } from '../utils/missionRules';
 
 export const MissionModal: React.FC = () => {
   const { 
@@ -19,52 +20,100 @@ export const MissionModal: React.FC = () => {
     closeModal, 
     players, 
     territories,
+    missionCards,
+    settings,
+    economyConfig,
     activateMission,
     completeMission 
   } = useGame();
 
   const [selectedPlayerId, setSelectedPlayerId] = useState(activeModalData?.playerId || players[0]?.id || '');
   const [statusMessage, setStatusMessage] = useState<{ type: 'error' | 'success'; text: string } | null>(null);
+  const autoCloseTimerRef = useRef<number | null>(null);
+
+  const clearAutoCloseTimer = () => {
+    if (autoCloseTimerRef.current !== null) {
+      window.clearTimeout(autoCloseTimerRef.current);
+      autoCloseTimerRef.current = null;
+    }
+  };
 
   // Re-sync ownership every time a mission is opened, including missions opened
   // from the dashboard for a specific player.
   useEffect(() => {
+    clearAutoCloseTimer();
     if (activeModal === 'MISSION_DETAIL') {
       setSelectedPlayerId(activeModalData?.playerId || players[0]?.id || '');
       setStatusMessage(null);
     }
-  }, [activeModal, activeModalData?.playerId, activeModalData?.card?.id]);
+  }, [activeModal, activeModalData?.playerId, activeModalData?.card?.id, activeModalData?.card?.code]);
 
-  if (activeModal !== 'MISSION_DETAIL' || !activeModalData?.card) return null;
+  useEffect(() => clearAutoCloseTimer, []);
 
-  const card: MissionCard = activeModalData.card;
-  const player = players.find(p => p.id === selectedPlayerId);
+  const modalCard: MissionCard | null = activeModal === 'MISSION_DETAIL' ? activeModalData?.card : null;
+  // Always use the live card from GameContext so status/assignment changes are
+  // reflected immediately after activation or completion.
+  const card: MissionCard | null = modalCard
+    ? (missionCards.find(m => m.id === modalCard.id || m.code === modalCard.code) || modalCard)
+    : null;
 
-  // Check progress
-  let currentProgressCount = 0;
-  let targetCount = card.targetCount || 1;
-  if (player && card.conditionType === 'own_category_count' && card.targetCategory) {
-    currentProgressCount = territories.filter(t => t.ownerId === player.id && t.category === card.targetCategory).length;
-  }
+  if (activeModal !== 'MISSION_DETAIL' || !card) return null;
 
-  const isConditionMet = currentProgressCount >= targetCount;
-  const progressPct = Math.min(100, Math.round((currentProgressCount / targetCount) * 100));
+  const isPlayerLocked = Boolean(card.assignedPlayerId);
+  const effectivePlayerId = card.assignedPlayerId || selectedPlayerId;
+  const player = players.find(p => p.id === effectivePlayerId);
+  const activeMission = player?.activeMissions?.find(m => m.id === card.id);
+
+  const evaluation = player
+    ? evaluateMissionCondition({
+        mission: card,
+        player,
+        territories,
+        economyConfig,
+        currentRound: settings.currentRound,
+        activeMission: activeMission?.status === 'active' ? activeMission : null,
+      })
+    : null;
+
+  const isCompleted = card.status === 'completed';
+  const isConditionMet = isCompleted || Boolean(evaluation?.isSatisfied);
+  const progressPct = isCompleted ? 100 : (evaluation?.progressPercent ?? 0);
+  const progressLabel = isCompleted ? 'Selesai' : (evaluation?.progressLabel ?? '0 / 1');
+  const requirementLabel = evaluation?.requirementLabel || 'Persyaratan misi belum dapat diverifikasi.';
+
+  const scheduleClose = () => {
+    clearAutoCloseTimer();
+    autoCloseTimerRef.current = window.setTimeout(() => {
+      autoCloseTimerRef.current = null;
+      closeModal();
+    }, 1500);
+  };
 
   const handleActivate = () => {
-    const res = activateMission(card.id, selectedPlayerId);
+    setStatusMessage(null);
+    if (!effectivePlayerId) {
+      setStatusMessage({ type: 'error', text: 'Pilih pemain yang akan menjalankan misi ini.' });
+      return;
+    }
+    const res = activateMission(card.id, effectivePlayerId);
     if (res.success) {
       setStatusMessage({ type: 'success', text: res.message });
-      setTimeout(() => closeModal(), 1500);
+      scheduleClose();
     } else {
       setStatusMessage({ type: 'error', text: res.message });
     }
   };
 
   const handleComplete = () => {
-    const res = completeMission(card.id, selectedPlayerId);
+    setStatusMessage(null);
+    if (!effectivePlayerId) {
+      setStatusMessage({ type: 'error', text: 'Pemain pemilik misi tidak ditemukan.' });
+      return;
+    }
+    const res = completeMission(card.id, effectivePlayerId);
     if (res.success) {
       setStatusMessage({ type: 'success', text: res.message });
-      setTimeout(() => closeModal(), 1500);
+      scheduleClose();
     } else {
       setStatusMessage({ type: 'error', text: res.message });
     }
@@ -130,43 +179,63 @@ export const MissionModal: React.FC = () => {
               </p>
             </div>
 
-            {/* Select Player */}
+            {/* Select / Locked Player */}
             <div>
               <label className="block text-[11px] font-extrabold uppercase tracking-wider text-[#253451]/70 mb-1.5">
-                Pemain Pemilik Quest:
+                {isPlayerLocked ? 'Pemain Pemilik Quest:' : 'Pemain Pemilik Quest:'}
               </label>
-              <div className="grid grid-cols-2 gap-2">
-                {players.map(p => (
-                  <button
-                    key={p.id}
-                    type="button"
-                    onClick={() => setSelectedPlayerId(p.id)}
-                    className={`p-2 rounded-xl border text-xs font-bold flex items-center justify-between transition ${
-                      selectedPlayerId === p.id
-                        ? 'bg-[#253451] text-white border-[#253451] shadow-xs'
-                        : 'bg-[#F8F5EC] border-[#EAE9E3] text-[#253451] hover:bg-[#EAE9E3]'
-                    }`}
-                  >
-                    <div className="flex items-center gap-1.5 truncate">
-                      <span className={`w-2.5 h-2.5 rounded-full ${
-                        p.color === 'red' ? 'bg-[#EF4444]' :
-                        p.color === 'blue' ? 'bg-[#3B82F6]' :
-                        p.color === 'green' ? 'bg-[#10B981]' : 'bg-[#F59E0B]'
-                      }`} />
-                      <span className="truncate">{p.name}</span>
-                    </div>
-                  </button>
-                ))}
-              </div>
+              {isPlayerLocked ? (
+                <div className="p-2.5 rounded-xl bg-[#253451] text-white border border-[#253451] shadow-xs flex items-center justify-between gap-2 text-xs font-bold">
+                  <div className="flex items-center gap-1.5 truncate">
+                    <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${
+                      player?.color === 'red' ? 'bg-[#EF4444]' :
+                      player?.color === 'blue' ? 'bg-[#3B82F6]' :
+                      player?.color === 'green' ? 'bg-[#10B981]' : 'bg-[#F59E0B]'
+                    }`} />
+                    <span className="truncate">{player?.name || card.assignedPlayerId}</span>
+                  </div>
+                  <Lock className="w-3.5 h-3.5 text-[#F4CE70] shrink-0" />
+                </div>
+              ) : (
+                <div className="grid grid-cols-2 gap-2">
+                  {players.map(p => (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={() => {
+                        setSelectedPlayerId(p.id);
+                        setStatusMessage(null);
+                      }}
+                      className={`p-2 rounded-xl border text-xs font-bold flex items-center justify-between transition ${
+                        selectedPlayerId === p.id
+                          ? 'bg-[#253451] text-white border-[#253451] shadow-xs'
+                          : 'bg-[#F8F5EC] border-[#EAE9E3] text-[#253451] hover:bg-[#EAE9E3]'
+                      }`}
+                    >
+                      <div className="flex items-center gap-1.5 truncate">
+                        <span className={`w-2.5 h-2.5 rounded-full ${
+                          p.color === 'red' ? 'bg-[#EF4444]' :
+                          p.color === 'blue' ? 'bg-[#3B82F6]' :
+                          p.color === 'green' ? 'bg-[#10B981]' : 'bg-[#F59E0B]'
+                        }`} />
+                        <span className="truncate">{p.name}</span>
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
           </div>
         </div>
 
         {/* Progress & Condition Checker */}
         <div className="bg-[#F8F5EC] border border-[#EAE9E3] rounded-2xl p-4 mb-5 space-y-2">
-          <div className="flex justify-between items-center text-xs font-bold text-[#253451]">
-            <span>Progres Penyelesaian Sektor {card.targetCategory ? `(${card.targetCategory.toUpperCase()})` : ''}</span>
-            <span className="font-mono">{currentProgressCount} / {targetCount} ({progressPct}%)</span>
+          <div className="flex justify-between items-center gap-3 text-xs font-bold text-[#253451]">
+            <span>Progres Penyelesaian</span>
+            <span className="font-mono text-right">{progressLabel} ({progressPct}%)</span>
+          </div>
+          <div className="text-[11px] font-bold text-[#253451]/75">
+            Persyaratan: {requirementLabel}
           </div>
           <div className="w-full bg-[#EAE9E3] h-2.5 rounded-full overflow-hidden">
             <div 
@@ -177,13 +246,22 @@ export const MissionModal: React.FC = () => {
             />
           </div>
           <div className="text-[11px] text-[#253451]/70 pt-1">
-            {isConditionMet ? (
+            {isCompleted ? (
+              <span className="text-emerald-700 font-bold flex items-center gap-1">
+                <CheckCircle className="w-3.5 h-3.5" />
+                Quest ini sudah diselesaikan dan hadiah telah diberikan.
+              </span>
+            ) : isConditionMet ? (
               <span className="text-[#73B77A] font-bold flex items-center gap-1">
                 <CheckCircle className="w-3.5 h-3.5" />
-                Target quest terpenuhi! Anda dapat mengklaim hadiah sekarang.
+                {card.status === 'active'
+                  ? 'Target quest terpenuhi! Anda dapat mengklaim hadiah sekarang.'
+                  : 'Target quest sudah terpenuhi. Aktifkan quest terlebih dahulu untuk mengklaim hadiah.'}
               </span>
             ) : (
-              <span>Target belum terpenuhi. Kuasai wilayah yang sesuai pada peta untuk menyelesaikan misi ini.</span>
+              <span>
+                {evaluation?.helperText || 'Target belum terpenuhi. Kuasai wilayah yang sesuai pada peta untuk menyelesaikan misi ini.'}
+              </span>
             )}
           </div>
         </div>
@@ -219,24 +297,24 @@ export const MissionModal: React.FC = () => {
 
         {/* Actions */}
         <div className="flex gap-2">
-          {card.status !== 'completed' && card.status !== 'active' && (
+          {card.status === 'available' && (
             <button
               type="button"
               onClick={handleActivate}
               className="flex-1 py-3.5 rounded-2xl bg-[#253451] hover:bg-[#1C273D] text-white font-extrabold text-xs uppercase tracking-wider transition shadow-soft-sm game-press"
             >
-              Ambil & Aktifkan Quest Ini
+              Ambil &amp; Aktifkan Quest Ini
             </button>
           )}
 
-          {card.status !== 'completed' && (
+          {card.status === 'active' && (
             <button
               type="button"
               onClick={handleComplete}
-              disabled={!isConditionMet && card.conditionType !== 'custom'}
-              className="flex-1 py-3.5 rounded-2xl bg-[#73B77A] hover:bg-[#5fa867] text-white font-extrabold text-xs uppercase tracking-wider transition shadow-soft-sm disabled:opacity-40 game-press"
+              disabled={!isConditionMet}
+              className="flex-1 py-3.5 rounded-2xl bg-[#73B77A] hover:bg-[#5fa867] text-white font-extrabold text-xs uppercase tracking-wider transition shadow-soft-sm disabled:opacity-40 disabled:cursor-not-allowed game-press"
             >
-              Selesaikan Quest & Klaim Hadiah
+              Selesaikan Quest &amp; Klaim Hadiah
             </button>
           )}
         </div>

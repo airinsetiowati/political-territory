@@ -43,8 +43,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     opportunityCards,
     crisisCards,
     policyCards,
-    calculatePlayerVictoryPoints,
-    openModal 
+    calculatePlayerVictoryPoints
   } = useGame();
 
   const [isToolsExpanded, setIsToolsExpanded] = useState(false);
@@ -71,7 +70,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     { id: 'settings', label: 'Settings', icon: Settings },
   ];
 
-  // Secondary host shortcuts to ensure 100% feature preservation
+  // Secondary tabletop shortcuts to ensure 100% feature preservation
   const secondaryTools = [
     { id: 'claim', label: 'Claim Territory', icon: Flag },
     { id: 'territories', label: 'Territory List', icon: Building2 },
@@ -233,7 +232,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           </div>
         </div>
 
-        {/* Footer: Quick Player Roster & Adjust Button */}
+        {/* Footer: Quick Player Roster */}
         <div className="p-3 border-t border-[#EAE9E3] bg-[#F8F5EC]/60">
           <div className="flex items-center justify-between text-[10px] font-extrabold uppercase tracking-wider text-[#253451]/70 mb-2 px-1">
             <span className="flex items-center gap-1.5">
@@ -242,14 +241,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 {players.length}
               </span>
             </span>
-            <button
-              onClick={() => openModal('MANUAL_ADJUSTMENT')}
-              className="text-[#253451] hover:text-[#EF956F] flex items-center gap-1 font-bold text-[10px] bg-white px-2 py-0.5 rounded-lg border border-[#EAE9E3] shadow-xs transition"
-              title="Manually Adjust GB or VP"
-            >
-              <SlidersHorizontal className="w-3 h-3" />
-              <span>Adjust</span>
-            </button>
           </div>
 
           <div className="grid grid-cols-2 gap-1.5">
@@ -268,9 +259,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               return (
                 <div 
                   key={p.id}
-                  onClick={() => openModal('MANUAL_ADJUSTMENT', { playerId: p.id })}
-                  className={`p-2 rounded-xl border flex flex-col justify-between cursor-pointer hover:shadow-xs transition ${bgBorder}`}
-                  title="Klik untuk adjust GB atau VP pemain"
+                  className={`p-2 rounded-xl border flex flex-col justify-between transition ${bgBorder}`}
                 >
                   <div className="flex items-center gap-1.5">
                     <span className={`w-2.5 h-2.5 rounded-full ${dotBg} shadow-xs shrink-0`} />

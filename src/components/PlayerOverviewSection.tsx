@@ -3,8 +3,7 @@ import {
   Users,
   Coins,
   Award,
-  Flag,
-  SlidersHorizontal
+  Flag
 } from 'lucide-react';
 import { useGame } from '../context/GameContext';
 import { CategoryLogo } from './CategoryLogo';
@@ -19,8 +18,7 @@ export const PlayerOverviewSection: React.FC = () => {
     territories,
     settings,
     calculatePlayerIncome,
-    calculatePlayerVictoryPoints,
-    openModal
+    calculatePlayerVictoryPoints
   } = useGame();
 
   const intervalLabel = formatEconomicInterval(settings.economicIntervalSeconds);
@@ -99,14 +97,6 @@ export const PlayerOverviewSection: React.FC = () => {
                     </span>
                   </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => openModal('MANUAL_ADJUSTMENT', { playerId: p.id })}
-                  className="p-1 text-[#253451]/40 hover:text-[#253451] hover:bg-white rounded-lg transition shrink-0"
-                  title="Sesuaikan GB atau VP pemain ini secara manual"
-                >
-                  <SlidersHorizontal className="w-3.5 h-3.5" />
-                </button>
               </div>
 
               {/* Stats Matrix: GB, VP, Territories */}

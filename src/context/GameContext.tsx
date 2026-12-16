@@ -4,13 +4,13 @@ import {
   Territory, 
   PolicyCard, 
   CrisisCard, 
+  CrisisResolutionResult,
   MissionCard, 
   OpportunityCard, 
   GameLog, 
   GameSettings, 
   EconomyConfig,
   IncomeDistributionSummary,
-  PlayerColor,
   TerritoryCategory,
   ActiveOpportunity,
   TerritoryBonus,
@@ -29,6 +29,18 @@ import {
   INITIAL_PLAYERS,
   DEFAULT_ECONOMY 
 } from '../data/defaultGameData';
+import {
+  ECONOMIC_INTERVAL_SECONDS,
+  GAME_DURATION_MINUTES,
+  GAME_DURATION_SECONDS,
+  STARTING_GB,
+  MIN_PLAYERS,
+  clampPlayerCount,
+  clampGameDurationMinutes,
+  getGameDurationSeconds,
+  createPlayersForCount,
+  normalizePlayersForCount,
+} from '../data/gameConfig';
 import { 
   getLocalState, 
   saveLocalState, 
@@ -41,7 +53,12 @@ import {
 } from '../services/storageService';
 import { soundEffects } from '../services/audioService';
 import { validateStrategicInvestmentPrerequisite } from '../utils/opportunityRules';
-import { computePlayerIncome, formatEconomicInterval } from '../utils/incomeFormat';
+import {
+  computePlayerIncome,
+  formatEconomicInterval,
+  type PlayerIncomeBreakdown,
+} from '../utils/incomeFormat';
+import { evaluateMissionCondition } from '../utils/missionRules';
 import { getCurrentTurnPendingClaim, resolveClaimForAction, rollDieValue } from '../utils/dice';
 
 interface GameContextType {
@@ -62,22 +79,18 @@ interface GameContextType {
 
   // Actions
   setPlayers: (players: Player[]) => void;
+  setPlayerCount: (count: number) => void;
   updatePlayer: (id: string, updates: Partial<Player>) => void;
-  adjustPlayerBudget: (playerId: string, delta: number, reason: string) => void;
-  adjustPlayerVP: (playerId: string, delta: number, reason: string) => void;
-  addPlayer: (name: string, color: PlayerColor) => boolean;
-  removePlayer: (id: string) => void;
 
   startGame: () => void;
   pauseGame: () => void;
   resumeGame: () => void;
   endGame: () => void;
-  resetGame: () => void;
+  resetGame: (preserveConfiguration?: boolean) => void;
 
   // Economic Timer
-  triggerEconomicRound: () => void;
+  triggerEconomicRound: (expectedRound?: number) => void;
   resetEconomicTimer: () => void;
-  setEconomicInterval: (seconds: number) => void;
   closeIncomeSummary: () => void;
 
   // Territory & Claims
@@ -94,7 +107,7 @@ interface GameContextType {
     card?: PolicyCard | CrisisCard | MissionCard | OpportunityCard;
     isUsed?: boolean;
   };
-  resolveCrisis: (crisisId: string, playerId: string, optionId: 'A' | 'B' | 'C' | 'DECLINE') => { success: boolean; message: string };
+  resolveCrisis: (crisisId: string, playerId: string, optionId: 'A' | 'B' | 'C' | 'DECLINE') => { success: boolean; message: string; result?: CrisisResolutionResult };
   activateMission: (missionId: string, playerId: string) => { success: boolean; message: string };
   completeMission: (missionId: string, playerId: string) => { success: boolean; message: string };
   activateOpportunity: (opportunityId: string, playerId: string, targetTerritoryId?: string) => { success: boolean; message: string };
@@ -141,15 +154,90 @@ interface GameContextType {
   importGameState: (jsonStr: string) => boolean;
 
   // Helper calculations
-  calculatePlayerIncome: (player: Player) => { baseIncome: number; territoryBonusIncome: number; opportunityIncome: number; totalIncome: number };
+  calculatePlayerIncome: (player: Player) => PlayerIncomeBreakdown;
   calculatePlayerVictoryPoints: (player: Player) => { territoryVP: number; opportunityVP: number; missionVP: number; totalVP: number };
+}
+
+const CRISIS_DECK_VERSION = '3';
+
+function mergeCrisisDeckWithDefaults(stored: CrisisCard[]): CrisisCard[] {
+  return DEFAULT_CRISIS_CARDS.map(def => {
+    const existing = stored.find(s => s.id === def.id || s.code === def.code);
+    if (!existing) return def;
+    return {
+      ...def,
+      image: existing.image?.startsWith('data:') ? existing.image : def.image,
+      isUsed: existing.isUsed,
+      usedByPlayerId: existing.usedByPlayerId,
+      selectedOption: existing.selectedOption,
+      usedAtRound: existing.usedAtRound,
+      isReusable: existing.isReusable,
+    };
+  });
 }
 
 const GameContext = createContext<GameContextType | undefined>(undefined);
 
 export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   // Load initial persistent state
-  const [players, setPlayersState] = useState<Player[]>(() => getLocalState('pt_players', INITIAL_PLAYERS));
+  const [settings, setSettingsState] = useState<GameSettings>(() => {
+    const stored = getLocalState('pt_settings', DEFAULT_SETTINGS);
+    const selectedDurationMinutes = clampGameDurationMinutes(
+      (stored as Partial<GameSettings>)?.gameDurationMinutes ?? DEFAULT_SETTINGS.gameDurationMinutes
+    );
+    const selectedDurationSeconds = getGameDurationSeconds(selectedDurationMinutes);
+    const merged: GameSettings = {
+      ...DEFAULT_SETTINGS,
+      ...stored,
+      economicIntervalSeconds: ECONOMIC_INTERVAL_SECONDS,
+      gameDurationMinutes: selectedDurationMinutes,
+    };
+
+    if (merged.status === 'setup') {
+      return {
+        ...merged,
+        isTimerRunning: false,
+        timerRemainingSeconds: ECONOMIC_INTERVAL_SECONDS,
+        gameTimerRunning: false,
+        gameTimerRemainingSeconds: selectedDurationSeconds,
+        gameTimerEndsAt: null,
+        gameTimerExpired: false,
+      };
+    }
+
+    if (merged.status === 'ended') {
+      return {
+        ...merged,
+        isTimerRunning: false,
+        gameTimerRunning: false,
+        gameTimerEndsAt: null,
+        gameTimerRemainingSeconds: Math.min(
+          selectedDurationSeconds,
+          Math.max(0, merged.gameTimerRemainingSeconds ?? selectedDurationSeconds)
+        ),
+      };
+    }
+
+    return {
+      ...merged,
+      timerRemainingSeconds: Math.min(
+        ECONOMIC_INTERVAL_SECONDS,
+        Math.max(0, merged.timerRemainingSeconds ?? ECONOMIC_INTERVAL_SECONDS)
+      ),
+      gameTimerRemainingSeconds: Math.min(
+        selectedDurationSeconds,
+        Math.max(0, merged.gameTimerRemainingSeconds ?? selectedDurationSeconds)
+      ),
+    };
+  });
+  const [players, setPlayersState] = useState<Player[]>(() => {
+    const storedPlayers = getLocalState('pt_players', INITIAL_PLAYERS);
+    const count = clampPlayerCount(storedPlayers.length);
+    if (settings.status === 'setup') {
+      return normalizePlayersForCount(storedPlayers, count);
+    }
+    return storedPlayers.slice(0, count);
+  });
   const [territories, setTerritoriesState] = useState<Territory[]>(() => {
     const stored = getLocalState<Territory[]>('pt_territories', DEFAULT_TERRITORIES);
     return stored.map(s => {
@@ -158,14 +246,19 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
     });
   });
   const [policyCards, setPolicyCardsState] = useState<PolicyCard[]>(() => getLocalState('pt_policy_cards', DEFAULT_POLICY_CARDS));
-  const [crisisCards, setCrisisCardsState] = useState<CrisisCard[]>(() => getLocalState('pt_crisis_cards', DEFAULT_CRISIS_CARDS));
+  const [crisisCards, setCrisisCardsState] = useState<CrisisCard[]>(() => {
+    const stored = getLocalState<CrisisCard[]>('pt_crisis_cards', DEFAULT_CRISIS_CARDS);
+    if (typeof window !== 'undefined' && window.localStorage.getItem('pt_crisis_cards_version') !== CRISIS_DECK_VERSION) {
+      const migrated = mergeCrisisDeckWithDefaults(stored);
+      window.localStorage.setItem('pt_crisis_cards_version', CRISIS_DECK_VERSION);
+      saveLocalState('pt_crisis_cards', migrated);
+      return migrated;
+    }
+    return stored;
+  });
   const [missionCards, setMissionCardsState] = useState<MissionCard[]>(() => getLocalState('pt_mission_cards', DEFAULT_MISSION_CARDS));
   const [opportunityCards, setOpportunityCardsState] = useState<OpportunityCard[]>(() => getLocalState('pt_opp_cards', DEFAULT_OPPORTUNITY_CARDS));
   const [logs, setLogsState] = useState<GameLog[]>(() => getLocalState('pt_logs', []));
-  const [settings, setSettingsState] = useState<GameSettings>(() => ({
-    ...DEFAULT_SETTINGS,
-    ...getLocalState('pt_settings', DEFAULT_SETTINGS),
-  }));
   const [economyConfig, setEconomyConfigState] = useState<EconomyConfig>(() => getLocalState('pt_economy', DEFAULT_ECONOMY));
 
   const DEFAULT_DICE_STATE: DiceState = {
@@ -250,6 +343,8 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const territoriesRef = useRef(territories);
   const policyCardsRef = useRef(policyCards);
   const crisisCardsRef = useRef(crisisCards);
+  const missionCardsRef = useRef(missionCards);
+  const opportunityCardsRef = useRef(opportunityCards);
   const settingsRef = useRef(settings);
   const economyConfigRef = useRef(economyConfig);
   const diceStateRef = useRef(diceState);
@@ -259,6 +354,8 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
   territoriesRef.current = territories;
   policyCardsRef.current = policyCards;
   crisisCardsRef.current = crisisCards;
+  missionCardsRef.current = missionCards;
+  opportunityCardsRef.current = opportunityCards;
   settingsRef.current = settings;
   economyConfigRef.current = economyConfig;
   diceStateRef.current = diceState;
@@ -293,8 +390,14 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
         crisisCardsRef.current = payload.crisisCards;
         setCrisisCardsState(payload.crisisCards);
       }
-      if (payload.missionCards) setMissionCardsState(payload.missionCards);
-      if (payload.opportunityCards) setOpportunityCardsState(payload.opportunityCards);
+      if (payload.missionCards) {
+        missionCardsRef.current = payload.missionCards;
+        setMissionCardsState(payload.missionCards);
+      }
+      if (payload.opportunityCards) {
+        opportunityCardsRef.current = payload.opportunityCards;
+        setOpportunityCardsState(payload.opportunityCards);
+      }
       if (payload.logs) {
         logsRef.current = payload.logs;
         setLogsState(payload.logs);
@@ -410,8 +513,13 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
           crisisCardsRef.current = parsed;
           setCrisisCardsState(parsed);
         }
-        else if (e.key === 'pt_mission_cards') setMissionCardsState(parsed);
-        else if (e.key === 'pt_opp_cards') setOpportunityCardsState(parsed);
+        else if (e.key === 'pt_mission_cards') {
+          missionCardsRef.current = parsed;
+          setMissionCardsState(parsed);
+        } else if (e.key === 'pt_opp_cards') {
+          opportunityCardsRef.current = parsed;
+          setOpportunityCardsState(parsed);
+        }
         else if (e.key === 'pt_logs') {
           logsRef.current = parsed;
           setLogsState(parsed);
@@ -455,8 +563,12 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (allImgs && Object.keys(allImgs).length > 0) {
         setPolicyCardsState(prev => prev.map(c => allImgs[`card_${c.id}`] ? { ...c, image: allImgs[`card_${c.id}`] } : c));
         setCrisisCardsState(prev => prev.map(c => allImgs[`card_${c.id}`] ? { ...c, image: allImgs[`card_${c.id}`] } : c));
-        setMissionCardsState(prev => prev.map(c => allImgs[`card_${c.id}`] ? { ...c, image: allImgs[`card_${c.id}`] } : c));
-        setOpportunityCardsState(prev => prev.map(c => allImgs[`card_${c.id}`] ? { ...c, image: allImgs[`card_${c.id}`] } : c));
+        const withMissionImages = missionCardsRef.current.map(c => allImgs[`card_${c.id}`] ? { ...c, image: allImgs[`card_${c.id}`] } : c);
+        missionCardsRef.current = withMissionImages;
+        setMissionCardsState(withMissionImages);
+        const withOpportunityImages = opportunityCardsRef.current.map(c => allImgs[`card_${c.id}`] ? { ...c, image: allImgs[`card_${c.id}`] } : c);
+        opportunityCardsRef.current = withOpportunityImages;
+        setOpportunityCardsState(withOpportunityImages);
       }
     })();
   }, []);
@@ -480,8 +592,8 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
       territories: JSON.parse(JSON.stringify(territoriesRef.current)),
       policyCards: JSON.parse(JSON.stringify(policyCardsRef.current)),
       crisisCards: JSON.parse(JSON.stringify(crisisCardsRef.current)),
-      missionCards: JSON.parse(JSON.stringify(missionCards)),
-      opportunityCards: JSON.parse(JSON.stringify(opportunityCards)),
+      missionCards: JSON.parse(JSON.stringify(missionCardsRef.current)),
+      opportunityCards: JSON.parse(JSON.stringify(opportunityCardsRef.current)),
       logs: JSON.parse(JSON.stringify(logsRef.current)),
       settings: JSON.parse(JSON.stringify(settingsRef.current)),
       diceState: JSON.parse(JSON.stringify(diceStateRef.current)),
@@ -492,10 +604,18 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const undoLastAction = () => {
     if (undoHistory.length === 0) return;
     const [previous, ...rest] = undoHistory;
+    // Used Policy Card codes stay locked for the whole session. Undo may roll
+    // back other state, but it must never recycle an already-used code.
+    const lockedPolicyCards = (previous.policyCards || []).map((prevCard: PolicyCard) => {
+      const currentCard = policyCardsRef.current.find(c => c.id === prevCard.id);
+      return currentCard && (currentCard.isUsed || currentCard.usedByPlayerId) ? currentCard : prevCard;
+    });
     playersRef.current = previous.players;
     territoriesRef.current = previous.territories;
-    policyCardsRef.current = previous.policyCards;
+    policyCardsRef.current = lockedPolicyCards;
     crisisCardsRef.current = previous.crisisCards;
+    missionCardsRef.current = previous.missionCards;
+    opportunityCardsRef.current = previous.opportunityCards;
     logsRef.current = previous.logs;
     settingsRef.current = previous.settings;
     if (previous.diceState) {
@@ -511,7 +631,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
     activeRollTokenRef.current = null;
     setPlayersState(previous.players);
     setTerritoriesState(previous.territories);
-    setPolicyCardsState(previous.policyCards);
+    setPolicyCardsState(lockedPolicyCards);
     setCrisisCardsState(previous.crisisCards);
     setMissionCardsState(previous.missionCards);
     setOpportunityCardsState(previous.opportunityCards);
@@ -522,7 +642,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     saveLocalState('pt_players', previous.players);
     saveLocalState('pt_territories', previous.territories);
-    saveLocalState('pt_policy_cards', previous.policyCards);
+    saveLocalState('pt_policy_cards', lockedPolicyCards);
     saveLocalState('pt_crisis_cards', previous.crisisCards);
     saveLocalState('pt_mission_cards', previous.missionCards);
     saveLocalState('pt_opp_cards', previous.opportunityCards);
@@ -535,7 +655,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
       payload: {
         players: previous.players,
         territories: previous.territories,
-        policyCards: previous.policyCards,
+        policyCards: lockedPolicyCards,
         crisisCards: previous.crisisCards,
         missionCards: previous.missionCards,
         opportunityCards: previous.opportunityCards,
@@ -573,6 +693,12 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const expireGameTime = () => {
     const current = settingsRef.current;
     if (current.status === 'ended' && current.gameTimerExpired) return;
+
+    if (economicTimeoutRef.current !== null) {
+      window.clearTimeout(economicTimeoutRef.current);
+      economicTimeoutRef.current = null;
+    }
+    isDistributingRef.current = false;
 
     const endedSettings: GameSettings = {
       ...current,
@@ -671,7 +797,9 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   // Economic Timer Countdown
   const isDistributingRef = useRef(false);
-  const triggerRef = useRef<() => void>(() => {});
+  const isEconomicRoundInProgressRef = useRef(false);
+  const economicTimeoutRef = useRef<number | null>(null);
+  const triggerRef = useRef<(expectedRound?: number) => void>(() => {});
 
   // Keep triggerRef synced with triggerEconomicRound on every render
   useEffect(() => {
@@ -679,26 +807,38 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
   });
 
   useEffect(() => {
-    if (settings.status !== 'active' || !settings.isTimerRunning) return;
+    if (settings.status !== 'active' || !settings.isTimerRunning || settings.gameTimerExpired) return;
 
     const interval = setInterval(() => {
       setSettingsState(prev => {
-        if (prev.status !== 'active' || !prev.isTimerRunning) return prev;
+        if (
+          prev.status !== 'active' ||
+          !prev.isTimerRunning ||
+          prev.gameTimerExpired ||
+          (prev.gameTimerEndsAt && Date.now() >= prev.gameTimerEndsAt)
+        ) {
+          return prev;
+        }
 
         if (prev.timerRemainingSeconds <= 1) {
-          // Trigger economic distribution safely once per round expiry
-          if (!isDistributingRef.current) {
+          // Trigger economic distribution safely once per round expiry.
+          // The expected round prevents a stale tick (or another tab) from
+          // paying the next cycle twice.
+          if (!isDistributingRef.current && economicTimeoutRef.current === null) {
             isDistributingRef.current = true;
-            setTimeout(() => {
-              if (triggerRef.current) {
-                triggerRef.current();
+            const expiringRound = prev.currentRound;
+            economicTimeoutRef.current = window.setTimeout(() => {
+              economicTimeoutRef.current = null;
+              try {
+                triggerRef.current?.(expiringRound);
+              } finally {
+                isDistributingRef.current = false;
               }
-              isDistributingRef.current = false;
             }, 50);
           }
           return {
             ...prev,
-            timerRemainingSeconds: prev.economicIntervalSeconds
+            timerRemainingSeconds: ECONOMIC_INTERVAL_SECONDS
           };
         }
         return {
@@ -708,25 +848,41 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
       });
     }, 1000);
 
-    return () => clearInterval(interval);
-  }, [settings.status, settings.isTimerRunning, settings.economicIntervalSeconds]);
+    return () => {
+      clearInterval(interval);
+      if (economicTimeoutRef.current !== null) {
+        window.clearTimeout(economicTimeoutRef.current);
+        economicTimeoutRef.current = null;
+      }
+      isDistributingRef.current = false;
+    };
+  }, [settings.status, settings.isTimerRunning, settings.gameTimerExpired]);
 
   // Economic Round Distribution (Single Centralized Income Processing)
-  const triggerEconomicRound = () => {
-    takeSnapshot();
-    soundEffects.playEconomicIncome();
-
+  const performEconomicRound = () => {
     // Read the latest synced state so newly claimed territories and interval
     // settings are always reflected accurately across all 2-4 players.
     const currentPlayers = getLocalState<Player[]>('pt_players', playersRef.current) || playersRef.current;
     const currentTerritories = getLocalState<Territory[]>('pt_territories', territoriesRef.current) || territoriesRef.current;
     const currentSettings = getLocalState<GameSettings>('pt_settings', settingsRef.current) || settingsRef.current;
     const currentEconomy = getLocalState<EconomyConfig>('pt_economy', economyConfigRef.current) || economyConfigRef.current;
+    const currentMissionCards = getLocalState<MissionCard[]>('pt_mission_cards', missionCardsRef.current) || missionCardsRef.current;
     const currentLogs = logsRef.current;
+
+    if (
+      currentSettings.status !== 'active' ||
+      currentSettings.gameTimerExpired ||
+      (currentSettings.gameTimerEndsAt && Date.now() >= currentSettings.gameTimerEndsAt)
+    ) {
+      return;
+    }
+
+    takeSnapshot();
+    soundEffects.playEconomicIncome();
 
     const currentRound = currentSettings.currentRound;
     const nextRound = currentRound + 1;
-    const intervalSeconds = currentSettings.economicIntervalSeconds || 300;
+    const intervalSeconds = ECONOMIC_INTERVAL_SECONDS;
     const intervalLabel = formatEconomicInterval(intervalSeconds);
 
     // Calculate every payout from the current snapshot once, outside of React
@@ -777,24 +933,24 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
       };
     });
 
-    // 3. Check mission condition fulfillments
-    setMissionCardsState(prevMissions => {
-      return prevMissions.map(mis => {
-        if (mis.status === 'active' && mis.assignedPlayerId) {
-          const player = currentPlayers.find(p => p.id === mis.assignedPlayerId);
-          if (player) {
-            let satisfied = false;
-            if (mis.conditionType === 'own_category_count' && mis.targetCategory && mis.targetCount) {
-              const count = currentTerritories.filter(t => t.ownerId === player.id && t.category === mis.targetCategory).length;
-              if (count >= mis.targetCount) satisfied = true;
-            } else if (mis.conditionType === 'reach_income' && mis.targetValue) {
-              const inc = computePlayerIncome(player, currentTerritories, currentEconomy);
-              if (inc.totalIncome >= mis.targetValue) satisfied = true;
-            }
-          }
-        }
-        return mis;
+    // 3. Refresh progress for active missions using the centralized evaluator.
+    // Completion still requires explicit confirmation by the mission owner.
+    const updatedPlayersWithMissionProgress = updatedPlayers.map(player => {
+      if (!player.activeMissions || player.activeMissions.length === 0) return player;
+      const activeMissions = player.activeMissions.map(activeMission => {
+        if (activeMission.status !== 'active') return activeMission;
+        const missionDefinition = currentMissionCards.find(m => m.id === activeMission.id) || activeMission;
+        const evaluation = evaluateMissionCondition({
+          mission: missionDefinition,
+          player,
+          territories: updatedTerritories,
+          economyConfig: currentEconomy,
+          currentRound: nextRound,
+          activeMission,
+        });
+        return { ...activeMission, progressPercent: evaluation.progressPercent };
       });
+      return { ...player, activeMissions };
     });
 
     // 4. Log the event with payout breakdown and configured interval
@@ -819,17 +975,17 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
     };
 
     // Commit refs, React state, localStorage, and multi-tab sync atomically
-    playersRef.current = updatedPlayers;
+    playersRef.current = updatedPlayersWithMissionProgress;
     territoriesRef.current = updatedTerritories;
     settingsRef.current = updatedSettings;
     logsRef.current = updatedLogs;
 
-    setPlayersState(updatedPlayers);
+    setPlayersState(updatedPlayersWithMissionProgress);
     setTerritoriesState(updatedTerritories);
     setSettingsState(updatedSettings);
     setLogsState(updatedLogs);
 
-    saveLocalState('pt_players', updatedPlayers);
+    saveLocalState('pt_players', updatedPlayersWithMissionProgress);
     saveLocalState('pt_territories', updatedTerritories);
     saveLocalState('pt_settings', updatedSettings);
     saveLocalState('pt_logs', updatedLogs);
@@ -837,46 +993,69 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
     broadcastGameEvent({
       type: 'STATE_SYNC',
       payload: {
-        players: updatedPlayers,
+        players: updatedPlayersWithMissionProgress,
         territories: updatedTerritories,
         settings: updatedSettings,
         logs: updatedLogs,
       }
     });
+  };
 
-    // 6. Set latest income summary for the modal
-    setLatestIncomeSummary({
-      round: currentRound,
-      intervalSeconds,
-      distributions: summaryDistributions,
-    });
+  /**
+   * Guarded entry point for every economic payout. It prevents:
+   * - overlapping distributions in the same tab,
+   * - a stale timer tick from paying a newer cycle,
+   * - duplicate payouts from another tab for the same cycle,
+   * - any income after the match has ended or the match timer reached 00:00.
+   */
+  const triggerEconomicRound = (expectedRound?: number) => {
+    if (isEconomicRoundInProgressRef.current) return;
+
+    const validExpectedRound = typeof expectedRound === 'number' ? expectedRound : undefined;
+    const currentSettings = getLocalState<GameSettings>('pt_settings', settingsRef.current) || settingsRef.current;
+
+    if (currentSettings.status !== 'active' || currentSettings.gameTimerExpired) return;
+    if (validExpectedRound !== undefined && currentSettings.currentRound !== validExpectedRound) return;
+    if (currentSettings.gameTimerEndsAt && Date.now() >= currentSettings.gameTimerEndsAt) return;
+
+    const cycleKey = `${currentSettings.gameTimerEndsAt ?? 'manual'}:${currentSettings.currentRound}`;
+    const lockKey = 'pt_economic_cycle_lock';
+
+    try {
+      if (window.localStorage.getItem(lockKey) === cycleKey) return;
+      window.localStorage.setItem(lockKey, cycleKey);
+    } catch {
+      // Local storage may be unavailable; the in-memory guards still apply.
+    }
+
+    isEconomicRoundInProgressRef.current = true;
+    try {
+      performEconomicRound();
+    } catch (error) {
+      console.error('Economic round failed', error);
+      try {
+        if (window.localStorage.getItem(lockKey) === cycleKey) {
+          window.localStorage.removeItem(lockKey);
+        }
+      } catch {}
+    } finally {
+      isEconomicRoundInProgressRef.current = false;
+    }
   };
 
   const resetEconomicTimer = () => {
+    const current = getLocalState<GameSettings>('pt_settings', settingsRef.current) || settingsRef.current;
+    if (current.status !== 'active' || current.gameTimerExpired) return;
     soundEffects.playClick();
     const updatedSettings: GameSettings = {
-      ...settingsRef.current,
-      timerRemainingSeconds: settingsRef.current.economicIntervalSeconds,
+      ...current,
+      economicIntervalSeconds: ECONOMIC_INTERVAL_SECONDS,
+      timerRemainingSeconds: ECONOMIC_INTERVAL_SECONDS,
     };
     settingsRef.current = updatedSettings;
     setSettingsState(updatedSettings);
     saveLocalState('pt_settings', updatedSettings);
-    addLog('game_control', 'Economic timer reset to full interval.');
-  };
-
-  const setEconomicInterval = (seconds: number) => {
-    const updatedSettings: GameSettings = {
-      ...settingsRef.current,
-      economicIntervalSeconds: seconds,
-      timerRemainingSeconds: seconds,
-    };
-    settingsRef.current = updatedSettings;
-    setSettingsState(updatedSettings);
-    saveLocalState('pt_settings', updatedSettings);
-    broadcastGameEvent({
-      type: 'STATE_SYNC',
-      payload: { settings: updatedSettings },
-    });
+    addLog('game_control', 'Economic timer reset to the fixed 3-minute interval.');
   };
 
   const closeIncomeSummary = () => {
@@ -885,9 +1064,15 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   // Game Control Actions
   const startGame = () => {
-    if (players.length < 2) return;
+    const basePlayers = playersRef.current.length > 0 ? playersRef.current : players;
+    if (basePlayers.length < MIN_PLAYERS) return;
     takeSnapshot();
     soundEffects.playClaim();
+
+    // 0. Normalize the roster to the selected player count. Every match starts
+    // with exactly 2-4 players, a unique pawn color and a fixed 25 GB budget.
+    const selectedCount = clampPlayerCount(basePlayers.length);
+    const preparedPlayers = normalizePlayersForCount(basePlayers, selectedCount);
 
     // 1. Initialize fresh temporary session: clean territory ownership
     const resetTerritories = DEFAULT_TERRITORIES.map(t => ({
@@ -928,6 +1113,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
       assignedPlayerId: undefined,
       isUsed: false,
     }));
+    missionCardsRef.current = resetMissions;
     setMissionCardsState(resetMissions);
 
     // 5. Reset opportunity cards
@@ -936,30 +1122,52 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
       isUsed: false,
       assignedPlayerId: undefined,
     }));
+    opportunityCardsRef.current = resetOpps;
     setOpportunityCardsState(resetOpps);
 
-    // 6. Reset timer, turns, and activate
+    // 6. Reinitialize the economy with the official category values.
+    const resetEconomyConfig: EconomyConfig = { ...DEFAULT_ECONOMY };
+    economyConfigRef.current = resetEconomyConfig;
+    setEconomyConfigState(resetEconomyConfig);
+
+    // 7. Reset timers, turns, and activate. Economic interval is fixed (3 min).
+    // Match duration follows the selected setup mode (Fast 45 / Slow 60).
     const currentSettings = settingsRef.current;
-    const intervalSecs = currentSettings.economicIntervalSeconds || 300;
-    const initialActivePlayerId = players[0]?.id || 'red';
-    const gameDurationMinutes = Math.max(10, Number(currentSettings.gameDurationMinutes) || 30);
-    const gameDurationSeconds = gameDurationMinutes * 60;
+    const initialActivePlayerId = preparedPlayers[0]?.id || 'red';
+    const matchStartTime = Date.now();
+    const selectedDurationMinutes = clampGameDurationMinutes(
+      currentSettings.gameDurationMinutes ?? DEFAULT_SETTINGS.gameDurationMinutes
+    );
+    const selectedDurationSeconds = getGameDurationSeconds(selectedDurationMinutes);
     const nextSettings: GameSettings = {
       ...currentSettings,
       status: 'active',
       isTimerRunning: true,
-      timerRemainingSeconds: intervalSecs,
+      economicIntervalSeconds: ECONOMIC_INTERVAL_SECONDS,
+      timerRemainingSeconds: ECONOMIC_INTERVAL_SECONDS,
       currentRound: 1,
       currentTurn: 1,
       activePlayerId: initialActivePlayerId,
-      gameDurationMinutes,
-      gameTimerRemainingSeconds: gameDurationSeconds,
+      gameDurationMinutes: selectedDurationMinutes,
+      gameTimerRemainingSeconds: selectedDurationSeconds,
       gameTimerRunning: true,
-      gameTimerEndsAt: Date.now() + gameDurationSeconds * 1000,
+      gameTimerEndsAt: matchStartTime + selectedDurationSeconds * 1000,
       gameTimerExpired: false,
     };
     settingsRef.current = nextSettings;
     setSettingsState(nextSettings);
+
+    if (economicTimeoutRef.current !== null) {
+      window.clearTimeout(economicTimeoutRef.current);
+      economicTimeoutRef.current = null;
+    }
+    isDistributingRef.current = false;
+    isEconomicRoundInProgressRef.current = false;
+    gameTimeUpModalShownRef.current = false;
+    setLatestIncomeSummary(null);
+    try {
+      window.localStorage.removeItem('pt_economic_cycle_lock');
+    } catch {}
 
     // Reset dice state
     const freshDiceState: DiceState = {
@@ -980,38 +1188,41 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setDiceState(freshDiceState);
     setActivePolicySelectionState(null);
 
-    // 7. Clear old logs and start fresh match log
+    // 8. Clear old logs and start fresh match log
     const initialLogs: GameLog[] = [
       {
         id: `log-${Date.now()}`,
         timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
         round: 1,
         type: 'game_control',
-        description: `Pertandingan resmi dimulai dengan ${players.length} pemain (${players.map(p => `${p.name} [${p.color.toUpperCase()}: ${p.budget} GB]`).join(', ')}). Build, Govern, Prosper!`,
+        description: `Pertandingan resmi dimulai dengan ${preparedPlayers.length} pemain (${preparedPlayers.map(p => `${p.name} [${p.color.toUpperCase()}: ${p.budget} GB]`).join(', ')}). Setiap pemain menerima ${STARTING_GB} GB, pendapatan setiap 3 menit, durasi ${selectedDurationMinutes} menit.`,
       }
     ];
-    playersRef.current = players;
+    playersRef.current = preparedPlayers;
     logsRef.current = initialLogs;
+    setPlayersState(preparedPlayers);
     setLogsState(initialLogs);
 
-    saveLocalState('pt_players', players);
+    saveLocalState('pt_players', preparedPlayers);
     saveLocalState('pt_territories', resetTerritories);
     saveLocalState('pt_policy_cards', resetPolicies);
     saveLocalState('pt_crisis_cards', resetCrises);
     saveLocalState('pt_mission_cards', resetMissions);
     saveLocalState('pt_opp_cards', resetOpps);
+    saveLocalState('pt_economy', resetEconomyConfig);
     saveLocalState('pt_settings', nextSettings);
     saveLocalState('pt_dice', freshDiceState);
     saveLocalState('pt_logs', initialLogs);
     broadcastGameEvent({
       type: 'STATE_SYNC',
       payload: {
-        players,
+        players: preparedPlayers,
         territories: resetTerritories,
         policyCards: resetPolicies,
         crisisCards: resetCrises,
         missionCards: resetMissions,
         opportunityCards: resetOpps,
+        economyConfig: resetEconomyConfig,
         settings: nextSettings,
         diceState: freshDiceState,
         logs: initialLogs,
@@ -1020,11 +1231,17 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   const pauseGame = () => {
-    soundEffects.playClick();
     const current = getLocalState<GameSettings>('pt_settings', settingsRef.current) || settingsRef.current;
+    if (current.status !== 'active' || current.gameTimerExpired) return;
+    soundEffects.playClick();
+    if (economicTimeoutRef.current !== null) {
+      window.clearTimeout(economicTimeoutRef.current);
+      economicTimeoutRef.current = null;
+    }
+    isDistributingRef.current = false;
     const remaining = current.gameTimerRunning && current.gameTimerEndsAt
       ? Math.max(0, Math.ceil((current.gameTimerEndsAt - Date.now()) / 1000))
-      : (current.gameTimerRemainingSeconds ?? current.gameDurationMinutes * 60);
+      : (current.gameTimerRemainingSeconds ?? getGameDurationSeconds(current.gameDurationMinutes));
     const updatedSettings: GameSettings = {
       ...current,
       isTimerRunning: false,
@@ -1037,7 +1254,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
       timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
       round: current.currentRound,
       type: 'game_control',
-      description: 'Timer pertandingan dijeda oleh host.',
+      description: 'Timer pertandingan dijeda.',
     };
     const updatedLogs = [pauseLog, ...logsRef.current];
     settingsRef.current = updatedSettings;
@@ -1050,25 +1267,23 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   const resumeGame = () => {
-    soundEffects.playClick();
     const current = getLocalState<GameSettings>('pt_settings', settingsRef.current) || settingsRef.current;
-    const remaining = Math.max(0, current.gameTimerRemainingSeconds ?? current.gameDurationMinutes * 60);
+    if (current.status !== 'active' || current.gameTimerExpired) return;
+    const remaining = Math.max(0, current.gameTimerRemainingSeconds ?? getGameDurationSeconds(current.gameDurationMinutes));
+    if (remaining <= 0) return;
+    soundEffects.playClick();
     const updatedSettings: GameSettings = {
       ...current,
       isTimerRunning: true,
-      ...(current.status === 'active' && !current.gameTimerExpired && remaining > 0
-        ? {
-            gameTimerRunning: true,
-            gameTimerEndsAt: Date.now() + remaining * 1000,
-          }
-        : {}),
+      gameTimerRunning: true,
+      gameTimerEndsAt: Date.now() + remaining * 1000,
     };
     const resumeLog: GameLog = {
       id: `log-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
       timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
       round: current.currentRound,
       type: 'game_control',
-      description: 'Timer pertandingan dilanjutkan oleh host.',
+      description: 'Timer pertandingan dilanjutkan.',
     };
     const updatedLogs = [resumeLog, ...logsRef.current];
     settingsRef.current = updatedSettings;
@@ -1083,6 +1298,11 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const endGame = () => {
     takeSnapshot();
     soundEffects.playMissionComplete();
+    if (economicTimeoutRef.current !== null) {
+      window.clearTimeout(economicTimeoutRef.current);
+      economicTimeoutRef.current = null;
+    }
+    isDistributingRef.current = false;
     const current = getLocalState<GameSettings>('pt_settings', settingsRef.current) || settingsRef.current;
     const remaining = current.gameTimerRunning && current.gameTimerEndsAt
       ? Math.max(0, Math.ceil((current.gameTimerEndsAt - Date.now()) / 1000))
@@ -1113,46 +1333,41 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
     openModal('END_GAME');
   };
 
-  const resetGame = () => {
+  const resetGame = (preserveConfiguration = false) => {
     soundEffects.playClick();
     // 1. Clear temporary browser session storage completely
     clearSessionState();
 
-    // 2. Clear players back to initial setup players with default GB and 0 VP
-    const defaultGb = 20;
-    const resetPolicies = DEFAULT_POLICY_CARDS.map(c => ({
+    // 2. Clear players back to a clean roster with the fixed 25 GB and 0 VP.
+    // The selected player count is preserved so Game Setup stays in sync.
+    const selectedCount = clampPlayerCount(playersRef.current.length || MIN_PLAYERS);
+    const resetPolicies = (preserveConfiguration ? policyCardsRef.current : DEFAULT_POLICY_CARDS).map(c => ({
       ...c,
       isUsed: false,
       usedByPlayerId: undefined,
       usedAtRound: undefined,
     }));
-    const resetCrises = DEFAULT_CRISIS_CARDS.map(c => ({
+    const resetCrises = (preserveConfiguration ? crisisCardsRef.current : DEFAULT_CRISIS_CARDS).map(c => ({
       ...c,
       isUsed: false,
       usedByPlayerId: undefined,
       selectedOption: undefined,
       usedAtRound: undefined,
     }));
-    const resetMissions = DEFAULT_MISSION_CARDS.map(m => ({
+    const resetMissions = (preserveConfiguration ? missionCardsRef.current : DEFAULT_MISSION_CARDS).map(m => ({
       ...m,
       status: 'available' as const,
       assignedPlayerId: undefined,
       isUsed: false,
     }));
-    const resetOpps = DEFAULT_OPPORTUNITY_CARDS.map(o => ({
+    const resetOpps = (preserveConfiguration ? opportunityCardsRef.current : DEFAULT_OPPORTUNITY_CARDS).map(o => ({
       ...o,
       isUsed: false,
       assignedPlayerId: undefined,
     }));
-    const resetPlayers = INITIAL_PLAYERS.map(p => ({
-      ...p,
-      budget: defaultGb,
-      victoryPoints: 0,
-      territoryIds: [],
-      activeOpportunities: [],
-      activeMissions: [],
-    }));
-    const resetTerritories = DEFAULT_TERRITORIES.map(t => ({
+    const resetPlayers = createPlayersForCount(selectedCount);
+    const resetEconomyConfig: EconomyConfig = { ...(preserveConfiguration ? economyConfigRef.current : DEFAULT_ECONOMY) };
+    const resetTerritories = (preserveConfiguration ? territoriesRef.current : DEFAULT_TERRITORIES).map(t => ({
       ...t,
       ownerId: null,
       claimedAtRound: null,
@@ -1165,27 +1380,46 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setPolicyCardsState(resetPolicies);
     crisisCardsRef.current = resetCrises;
     setCrisisCardsState(resetCrises);
+    missionCardsRef.current = resetMissions;
     setMissionCardsState(resetMissions);
+    opportunityCardsRef.current = resetOpps;
     setOpportunityCardsState(resetOpps);
+    economyConfigRef.current = resetEconomyConfig;
+    setEconomyConfigState(resetEconomyConfig);
 
     // 8. Clear Game History
     setLogsState([]);
 
-    // 9. Reset settings & stop timer, return to Game Setup
+    // 9. Reset settings & stop timers, return to Game Setup
+    const resetDurationMinutes = clampGameDurationMinutes(
+      preserveConfiguration ? settingsRef.current.gameDurationMinutes : DEFAULT_SETTINGS.gameDurationMinutes
+    );
+    const resetDurationSeconds = getGameDurationSeconds(resetDurationMinutes);
     const resetSettings: GameSettings = {
       ...DEFAULT_SETTINGS,
       status: 'setup',
       isTimerRunning: false,
       currentRound: 1,
-      timerRemainingSeconds: DEFAULT_SETTINGS.economicIntervalSeconds,
-      gameDurationMinutes: DEFAULT_SETTINGS.gameDurationMinutes,
-      gameTimerRemainingSeconds: DEFAULT_SETTINGS.gameDurationMinutes * 60,
+      currentTurn: 1,
+      activePlayerId: resetPlayers[0]?.id || 'red',
+      economicIntervalSeconds: ECONOMIC_INTERVAL_SECONDS,
+      timerRemainingSeconds: ECONOMIC_INTERVAL_SECONDS,
+      gameDurationMinutes: resetDurationMinutes,
+      gameTimerRemainingSeconds: resetDurationSeconds,
       gameTimerRunning: false,
       gameTimerEndsAt: null,
       gameTimerExpired: false,
+      soundEnabled: preserveConfiguration ? settingsRef.current.soundEnabled : DEFAULT_SETTINGS.soundEnabled,
     };
+    if (economicTimeoutRef.current !== null) {
+      window.clearTimeout(economicTimeoutRef.current);
+      economicTimeoutRef.current = null;
+    }
     isRollingRef.current = false;
     activeRollTokenRef.current = null;
+    isDistributingRef.current = false;
+    isEconomicRoundInProgressRef.current = false;
+    gameTimeUpModalShownRef.current = false;
     playersRef.current = resetPlayers;
     territoriesRef.current = resetTerritories;
     policyCardsRef.current = resetPolicies;
@@ -1194,12 +1428,20 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
     settingsRef.current = resetSettings;
     diceStateRef.current = DEFAULT_DICE_STATE;
 
+    setPlayersState(resetPlayers);
     setSettingsState(resetSettings);
     setDiceState(DEFAULT_DICE_STATE);
     setActivePolicySelectionState(null);
     setLatestIncomeSummary(null);
     setUndoHistory([]);
+    try {
+      window.localStorage.removeItem('pt_economic_cycle_lock');
+    } catch {}
     closeModal();
+
+    saveLocalState('pt_players', resetPlayers);
+    saveLocalState('pt_economy', resetEconomyConfig);
+    saveLocalState('pt_settings', resetSettings);
 
     broadcastGameEvent({
       type: 'STATE_SYNC',
@@ -1210,6 +1452,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
         crisisCards: resetCrises,
         missionCards: resetMissions,
         opportunityCards: resetOpps,
+        economyConfig: resetEconomyConfig,
         settings: resetSettings,
         diceState: DEFAULT_DICE_STATE,
         logs: [],
@@ -1218,118 +1461,43 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   // Player Management
-  const addPlayer = (name: string, color: PlayerColor): boolean => {
-    if (players.length >= 4) return false;
-    if (players.some(p => p.color === color)) return false;
+  const setPlayerCount = (count: number) => {
+    const total = clampPlayerCount(count);
     takeSnapshot();
-    const defaultGb = settings.defaultStartingGB[players.length + 1] || 20;
-    const newPlayer: Player = {
-      id: color,
-      name: name.trim() || `Player ${players.length + 1}`,
-      color,
-      budget: defaultGb,
-      victoryPoints: 0,
-      territoryIds: [],
-      activeOpportunities: [],
-      activeMissions: [],
-    };
-    setPlayersState(prev => [...prev, newPlayer]);
-    soundEffects.playClick();
-    return true;
-  };
+    const nextPlayers = normalizePlayersForCount(playersRef.current, total);
+    playersRef.current = nextPlayers;
+    setPlayersState(nextPlayers);
+    saveLocalState('pt_players', nextPlayers);
 
-  const removePlayer = (id: string) => {
-    if (players.length <= 2 && settings.status === 'active') return;
-    takeSnapshot();
-    const remainingPlayers = players.filter(p => p.id !== id);
-    setPlayersState(remainingPlayers);
-    // Release any territories owned by this player
-    setTerritoriesState(prev => prev.map(t => t.ownerId === id ? { ...t, ownerId: null } : t));
+    const currentSettings = settingsRef.current;
+    const activeStillValid = nextPlayers.some(p => p.id === currentSettings.activePlayerId);
+    const nextSettings: GameSettings = activeStillValid
+      ? currentSettings
+      : { ...currentSettings, activePlayerId: nextPlayers[0]?.id || 'red' };
 
-    if (remainingPlayers.length > 0 && (settings.activePlayerId === id || diceState.lastRolledByPlayerId === id || (diceState.pendingClaims || []).some(c => c.playerId === id))) {
-      const nextActiveId = settings.activePlayerId === id ? remainingPlayers[0].id : settings.activePlayerId;
-      setSettingsState(s => ({ ...s, activePlayerId: nextActiveId }));
-      setDiceState(d => ({
-        ...d,
-        ...(settings.activePlayerId === id || d.lastRolledByPlayerId === id
-          ? {
-              currentValue: null,
-              isRolling: false,
-              rollingPlayerId: null,
-              lastRolledByPlayerId: null,
-              lastRolledAtRound: null,
-              lastRolledAtTurn: null,
-              hasRolledThisTurn: false,
-              turnPhase: 'waiting_roll' as const,
-            }
-          : {}),
-        pendingClaims: (d.pendingClaims || []).filter(c => c.playerId !== id),
-      }));
+    if (!activeStillValid) {
+      settingsRef.current = nextSettings;
+      setSettingsState(nextSettings);
+      saveLocalState('pt_settings', nextSettings);
     }
+
+    broadcastGameEvent({
+      type: 'STATE_SYNC',
+      payload: {
+        players: nextPlayers,
+        ...(activeStillValid ? {} : { settings: nextSettings }),
+      },
+    });
     soundEffects.playClick();
   };
 
   const updatePlayer = (id: string, updates: Partial<Player>) => {
     takeSnapshot();
-    setPlayersState(prev => prev.map(p => p.id === id ? { ...p, ...updates } : p));
-  };
-
-  const adjustPlayerBudget = (playerId: string, delta: number, reason: string) => {
-    takeSnapshot();
-    const currentPlayers = getLocalState<Player[]>('pt_players', playersRef.current) || playersRef.current;
-    const player = currentPlayers.find(p => p.id === playerId);
-    if (!player) return;
-    const newBudget = Math.max(0, player.budget + delta);
-    const updatedPlayers = currentPlayers.map(p => p.id === playerId ? { ...p, budget: newBudget } : p);
-    const logEntry: GameLog = {
-      id: `log-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
-      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
-      round: settingsRef.current.currentRound,
-      type: 'gb_change',
-      description: `Manual GB adjustment for ${player.name}: ${delta >= 0 ? '+' : ''}${delta} GB (${reason || 'Host Adjustment'}). New balance: ${newBudget} GB.`,
-      playerId,
-      playerName: player.name,
-      playerColor: player.color,
-      gbChange: delta,
-    };
-    const updatedLogs = [logEntry, ...logsRef.current];
-    playersRef.current = updatedPlayers;
-    logsRef.current = updatedLogs;
-    setPlayersState(updatedPlayers);
-    setLogsState(updatedLogs);
-    saveLocalState('pt_players', updatedPlayers);
-    saveLocalState('pt_logs', updatedLogs);
-    broadcastGameEvent({ type: 'STATE_SYNC', payload: { players: updatedPlayers, logs: updatedLogs } });
-    soundEffects.playClick();
-  };
-
-  const adjustPlayerVP = (playerId: string, delta: number, reason: string) => {
-    takeSnapshot();
-    const currentPlayers = getLocalState<Player[]>('pt_players', playersRef.current) || playersRef.current;
-    const player = currentPlayers.find(p => p.id === playerId);
-    if (!player) return;
-    const newVP = player.victoryPoints + delta;
-    const updatedPlayers = currentPlayers.map(p => p.id === playerId ? { ...p, victoryPoints: newVP } : p);
-    const logEntry: GameLog = {
-      id: `log-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
-      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
-      round: settingsRef.current.currentRound,
-      type: 'point_change',
-      description: `Manual VP adjustment for ${player.name}: ${delta >= 0 ? '+' : ''}${delta} VP (${reason || 'Host Adjustment'}).`,
-      playerId,
-      playerName: player.name,
-      playerColor: player.color,
-      pointChange: delta,
-    };
-    const updatedLogs = [logEntry, ...logsRef.current];
-    playersRef.current = updatedPlayers;
-    logsRef.current = updatedLogs;
-    setPlayersState(updatedPlayers);
-    setLogsState(updatedLogs);
-    saveLocalState('pt_players', updatedPlayers);
-    saveLocalState('pt_logs', updatedLogs);
-    broadcastGameEvent({ type: 'STATE_SYNC', payload: { players: updatedPlayers, logs: updatedLogs } });
-    soundEffects.playClick();
+    const nextPlayers = playersRef.current.map(p => p.id === id ? { ...p, ...updates } : p);
+    playersRef.current = nextPlayers;
+    setPlayersState(nextPlayers);
+    saveLocalState('pt_players', nextPlayers);
+    broadcastGameEvent({ type: 'STATE_SYNC', payload: { players: nextPlayers } });
   };
 
   // Territory Claim Logic
@@ -1462,6 +1630,10 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const normalize = (s: string) => s.replace(/[\s\-_]/g, '').toUpperCase();
     const inputNorm = normalize(cleanInput);
 
+    if (!cleanInput) {
+      return { success: false, message: 'Kode kartu tidak valid. Silakan masukkan kode Policy Card.' };
+    }
+
     let card = currentPolicyCards.find(c => {
       if (c.code.toUpperCase() === cleanInput) return true;
       if (normalize(c.code) === inputNorm) return true;
@@ -1475,35 +1647,18 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
       return false;
     });
 
-    // Handle wildcard matching (e.g. WTR-ANY, WATER-ANY, SBS-ANY)
-    if (!card && (cleanInput.includes('ANY') || cleanInput.startsWith('ANY'))) {
-      const catOrPrefix = cleanInput.replace(/[^A-Z]/g, '').replace('ANY', '');
-      card = currentPolicyCards.find(c => {
-        if (c.isUsed && !c.isReusable) return false;
-        if (catOrPrefix === 'SBS' || catOrPrefix === 'FREE') return c.isFreeChoice || c.category === 'free_choice';
-        if (catOrPrefix === 'WTR' || catOrPrefix === 'WATER') return c.category === 'water';
-        if (catOrPrefix === 'POL' || catOrPrefix === 'POLITICS') return c.category === 'politics';
-        if (catOrPrefix === 'IND' || catOrPrefix === 'INDUSTRY') return c.category === 'industry';
-        if (catOrPrefix === 'EDN' || catOrPrefix === 'EDUCATION') return c.category === 'education';
-        if (catOrPrefix === 'CRE' || catOrPrefix === 'HEALTHCARE') return c.category === 'healthcare';
-        if (catOrPrefix === 'AGR' || catOrPrefix === 'AGRICULTURE') return c.category === 'agriculture';
-        if (catOrPrefix === 'TRM' || catOrPrefix === 'TOU' || catOrPrefix === 'TOURISM') return c.category === 'tourism';
-        if (catOrPrefix === 'RST' || catOrPrefix === 'FOR' || catOrPrefix === 'FOREST') return c.category === 'forest';
-        return c.category === territory.category;
-      });
-    }
-
     // 3. Card validity check
     if (!card) {
-      return { success: false, message: `Kartu Policy dengan kode "${cleanInput}" tidak ditemukan dalam deck kartu.` };
+      return { success: false, message: `Kode kartu tidak valid. Kode Policy Card "${cleanInput}" tidak ditemukan.` };
     }
 
-    // 4. Card reuse check
-    if (card.isUsed && !card.isReusable) {
+    // 4. Card reuse check (every Policy Card code is single-use per session,
+    // and it is consumed globally so no other player can reuse it)
+    if (card.isUsed || card.usedByPlayerId) {
       const usedBy = card.usedByPlayerId ? currentPlayers.find(p => p.id === card.usedByPlayerId) : null;
       return {
         success: false,
-        message: `Kartu Policy "${card.code}" sudah digunakan sebelumnya${usedBy ? ` oleh ${usedBy.name}` : ''} dan tidak dapat dipakai lagi!`
+        message: `Kode kartu "${card.code}" sudah tidak berlaku karena sudah digunakan${usedBy ? ` oleh ${usedBy.name}` : ''}.`
       };
     }
 
@@ -1512,7 +1667,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (!isCategoryCompatible) {
       return {
         success: false,
-        message: `Kartu Tidak Kompatibel! Kartu "${card.code}" adalah kategori "${card.category.toUpperCase()}", tidak dapat digunakan untuk mengklaim wilayah "${territory.category.toUpperCase()}" (${territory.name}).`
+        message: `Kartu tidak cocok dengan wilayah tersebut. Kartu "${card.code}" adalah kategori "${card.category.toUpperCase()}", sedangkan wilayah "${territory.name}" adalah kategori "${territory.category.toUpperCase()}".`
       };
     }
 
@@ -1737,17 +1892,9 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
       return t;
     });
 
-    const updatedPolicyCards = currentPolicyCards.map(c => {
-      if (c.targetTerritoryId === territoryId && c.usedByPlayerId === oldOwnerId) {
-        return {
-          ...c,
-          isUsed: false,
-          usedByPlayerId: undefined,
-          usedAtRound: undefined
-        };
-      }
-      return c;
-    });
+    // Revoking a territory never restores a used Policy Card code. Codes stay
+    // USED until a brand-new game session is started.
+    const updatedPolicyCards = currentPolicyCards;
 
     playersRef.current = updatedPlayers;
     territoriesRef.current = updatedTerritories;
@@ -1829,8 +1976,8 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
     addLog(
       'claim',
       newOwnerId 
-        ? `Territory "${terr.name}" manually assigned to ${newPlayer?.name || newOwnerId} by Host.`
-        : `Territory "${terr.name}" ownership cleared (unclaimed) by Host.`,
+        ? `Territory "${terr.name}" manually assigned to ${newPlayer?.name || newOwnerId}.`
+        : `Territory "${terr.name}" ownership cleared (unclaimed).`,
       {
         playerId: newOwnerId || oldOwnerId || undefined,
         playerName: newPlayer?.name || oldPlayer?.name,
@@ -1887,6 +2034,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
   // Code Verification
   const verifyCardCode = (rawCode: string) => {
     const cleanInput = rawCode.trim().toUpperCase();
+    if (!cleanInput) return { type: 'not_found' as const };
     const normalize = (s: string) => s.replace(/[\s\-_]/g, '').toUpperCase();
     const inputNorm = normalize(cleanInput);
 
@@ -1903,26 +2051,37 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
       return false;
     };
 
+    // Always read from the latest live refs so a code cannot be accepted twice
+    // based on a stale React render.
+    const latestPolicyCards = policyCardsRef.current;
+    const latestCrisisCards = crisisCardsRef.current;
+    const latestMissionCards = missionCardsRef.current;
+    const latestOpportunityCards = opportunityCardsRef.current;
+
     // Check policy cards
-    const pol = policyCards.find(c => matchCode(c.code));
+    const pol = latestPolicyCards.find(c => matchCode(c.code));
     if (pol) {
       return { type: 'policy' as const, card: pol, isUsed: pol.isUsed };
     }
 
     // Check crisis cards
-    const cri = crisisCards.find(c => matchCode(c.code));
+    const cri = latestCrisisCards.find(c => matchCode(c.code));
     if (cri) {
       return { type: 'crisis' as const, card: cri, isUsed: cri.isUsed };
     }
 
     // Check mission cards
-    const mis = missionCards.find(c => matchCode(c.code));
+    const mis = latestMissionCards.find(c => matchCode(c.code));
     if (mis) {
-      return { type: 'mission' as const, card: mis, isUsed: mis.isUsed };
+      return {
+        type: 'mission' as const,
+        card: mis,
+        isUsed: mis.isUsed || mis.status !== 'available',
+      };
     }
 
     // Check opportunity cards
-    const opp = opportunityCards.find(c => matchCode(c.code));
+    const opp = latestOpportunityCards.find(c => matchCode(c.code));
     if (opp) {
       return { type: 'opportunity' as const, card: opp, isUsed: opp.isUsed };
     }
@@ -1931,7 +2090,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   // Crisis Resolution
-  const resolveCrisis = (crisisId: string, playerId: string, optionId: 'A' | 'B' | 'C' | 'DECLINE'): { success: boolean; message: string } => {
+  const resolveCrisis = (crisisId: string, playerId: string, optionId: 'A' | 'B' | 'C' | 'DECLINE'): { success: boolean; message: string; result?: CrisisResolutionResult } => {
     if (isResolvingCrisisRef.current) {
       return { success: false, message: 'Proses resolusi Crisis sedang berlangsung.' };
     }
@@ -1956,19 +2115,22 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
       let rewardGB = 0;
       let pointChange = 0;
       let choiceText = '';
+      let effectDescription = '';
 
       if (optionId === 'DECLINE') {
         costGB = Number(crisis.declineOption.costGB) || 0;
         rewardGB = Number(crisis.declineOption.rewardGB) || 0;
         pointChange = Number(crisis.declineOption.pointChange) || 0;
-        choiceText = `DECLINE ALL: ${crisis.declineOption.text}`;
+        choiceText = `Tolak Semua Opsi: ${crisis.declineOption.text}`;
+        effectDescription = crisis.declineOption.description;
       } else {
         const opt = crisis.options.find(o => o.id === optionId);
         if (!opt) return { success: false, message: 'Invalid option selected.' };
         costGB = Number(opt.costGB) || 0;
         rewardGB = Number(opt.rewardGB) || 0;
         pointChange = Number(opt.pointChange) || 0;
-        choiceText = `Option ${optionId}: ${opt.text}`;
+        choiceText = `Opsi ${optionId}: ${opt.text}`;
+        effectDescription = opt.description;
       }
 
       const netGB = rewardGB - costGB;
@@ -1983,13 +2145,18 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
       takeSnapshot();
       soundEffects.playCrisisAlert();
 
+      const previousGB = Number(player.budget) || 0;
+      const newGB = Math.max(0, previousGB + netGB);
+      const previousVP = Number(player.victoryPoints) || 0;
+      const newVP = previousVP + pointChange;
+
       // Apply effects strictly by Player ID using the shared player.victoryPoints ledger.
       const updatedPlayers = latestPlayers.map(p => {
         if (p.id === playerId) {
           return {
             ...p,
-            budget: Math.max(0, (Number(p.budget) || 0) + netGB),
-            victoryPoints: (Number(p.victoryPoints) || 0) + pointChange,
+            budget: newGB,
+            victoryPoints: newVP,
           };
         }
         return p;
@@ -2039,7 +2206,22 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
       return {
         success: true,
-        message: `Crisis "${crisis.title}" resolved! Applied: GB ${netGB >= 0 ? '+' : ''}${netGB}, VP ${pointChange >= 0 ? '+' : ''}${pointChange}.`
+        message: `Crisis "${crisis.title}" berhasil diselesaikan! Dampak: GB ${netGB >= 0 ? '+' : ''}${netGB}, VP ${pointChange >= 0 ? '+' : ''}${pointChange}.`,
+        result: {
+          playerId,
+          playerName: player.name,
+          optionId,
+          choiceLabel: choiceText,
+          effectDescription,
+          costGB,
+          rewardGB,
+          netGB,
+          pointChange,
+          previousGB,
+          newGB,
+          previousVP,
+          newVP,
+        }
       };
     } finally {
       isResolvingCrisisRef.current = false;
@@ -2049,7 +2231,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
   // Mission Activation & Completion
   const activateMission = (missionId: string, playerId: string): { success: boolean; message: string } => {
     const latestPlayers = getLocalState<Player[]>('pt_players', playersRef.current) || playersRef.current;
-    const latestMissionCards = getLocalState<MissionCard[]>('pt_mission_cards', missionCards) || missionCards;
+    const latestMissionCards = getLocalState<MissionCard[]>('pt_mission_cards', missionCardsRef.current) || missionCardsRef.current;
     const latestSettings = getLocalState<GameSettings>('pt_settings', settingsRef.current) || settingsRef.current;
     const latestLogs = logsRef.current;
 
@@ -2071,8 +2253,14 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (mission.status === 'active' && mission.assignedPlayerId === playerId) {
       return { success: false, message: `Mission "${mission.title}" sudah aktif untuk ${player.name}.` };
     }
+    if (mission.status === 'active') {
+      return { success: false, message: `Mission "${mission.title}" sedang aktif dan tidak dapat diambil lagi.` };
+    }
     if (mission.isUsed && !mission.isReusable) {
-      return { success: false, message: 'Mission card has already been claimed/used!' };
+      return { success: false, message: `Mission card "${mission.code}" sudah pernah digunakan.` };
+    }
+    if ((player.activeMissions || []).some(m => m.id === missionId && (m.status === 'active' || m.status === 'completed'))) {
+      return { success: false, message: `Mission "${mission.title}" sudah tercatat pada daftar misi ${player.name}.` };
     }
 
     takeSnapshot();
@@ -2111,7 +2299,10 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (p.id === playerId) {
         return {
           ...p,
-          activeMissions: [...(p.activeMissions || []), newActiveMission],
+          activeMissions: [
+            ...(p.activeMissions || []).filter(m => m.id !== missionId),
+            newActiveMission,
+          ],
         };
       }
       return p;
@@ -2131,6 +2322,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const updatedLogs = [missionLog, ...latestLogs];
 
     playersRef.current = updatedPlayers;
+    missionCardsRef.current = updatedMissionCards;
     logsRef.current = updatedLogs;
     setPlayersState(updatedPlayers);
     setMissionCardsState(updatedMissionCards);
@@ -2151,8 +2343,10 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const completeMission = (missionId: string, playerId: string): { success: boolean; message: string } => {
     const latestPlayers = getLocalState<Player[]>('pt_players', playersRef.current) || playersRef.current;
-    const latestMissionCards = getLocalState<MissionCard[]>('pt_mission_cards', missionCards) || missionCards;
+    const latestTerritories = getLocalState<Territory[]>('pt_territories', territoriesRef.current) || territoriesRef.current;
+    const latestMissionCards = getLocalState<MissionCard[]>('pt_mission_cards', missionCardsRef.current) || missionCardsRef.current;
     const latestSettings = getLocalState<GameSettings>('pt_settings', settingsRef.current) || settingsRef.current;
+    const latestEconomy = getLocalState<EconomyConfig>('pt_economy', economyConfigRef.current) || economyConfigRef.current;
     const latestLogs = logsRef.current;
 
     const mission = latestMissionCards.find(m => m.id === missionId);
@@ -2170,8 +2364,26 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (mission.status === 'completed') {
       return { success: false, message: 'Mission ini sudah diselesaikan.' };
     }
-    if (!(player.activeMissions || []).some(m => m.id === missionId && m.status === 'active')) {
+    const activeMission = (player.activeMissions || []).find(m => m.id === missionId && m.status === 'active');
+    if (!activeMission) {
       return { success: false, message: `Mission "${mission.title}" belum diaktifkan oleh ${player.name}.` };
+    }
+
+    // Validate the mission requirement centrally before any reward or state
+    // change is applied. Unfulfilled missions can never be confirmed.
+    const evaluation = evaluateMissionCondition({
+      mission,
+      player,
+      territories: latestTerritories,
+      economyConfig: latestEconomy,
+      currentRound: latestSettings.currentRound,
+      activeMission,
+    });
+    if (!evaluation.isSatisfied) {
+      return {
+        success: false,
+        message: `Persyaratan misi "${mission.title}" belum terpenuhi (${evaluation.progressLabel}). ${evaluation.requirementLabel}`
+      };
     }
 
     takeSnapshot();
@@ -2196,7 +2408,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     const updatedMissionCards = latestMissionCards.map(m => {
       if (m.id === missionId) {
-        return { ...m, status: 'completed' as const };
+        return { ...m, status: 'completed' as const, isUsed: true };
       }
       return m;
     });
@@ -2217,6 +2429,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const updatedLogs = [missionLog, ...latestLogs];
 
     playersRef.current = updatedPlayers;
+    missionCardsRef.current = updatedMissionCards;
     logsRef.current = updatedLogs;
     setPlayersState(updatedPlayers);
     setMissionCardsState(updatedMissionCards);
@@ -2243,7 +2456,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
   ): { success: boolean; message: string } => {
     const latestPlayers = getLocalState<Player[]>('pt_players', playersRef.current) || playersRef.current;
     const latestTerritories = getLocalState<Territory[]>('pt_territories', territoriesRef.current) || territoriesRef.current;
-    const latestOpportunityCards = getLocalState<OpportunityCard[]>('pt_opp_cards', opportunityCards) || opportunityCards;
+    const latestOpportunityCards = getLocalState<OpportunityCard[]>('pt_opp_cards', opportunityCardsRef.current) || opportunityCardsRef.current;
     const latestSettings = getLocalState<GameSettings>('pt_settings', settingsRef.current) || settingsRef.current;
     const latestLogs = logsRef.current;
 
@@ -2402,6 +2615,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     playersRef.current = updatedPlayers;
     territoriesRef.current = updatedTerritories;
+    opportunityCardsRef.current = updatedOpportunityCards;
     logsRef.current = updatedLogs;
     setPlayersState(updatedPlayers);
     setTerritoriesState(updatedTerritories);
@@ -2449,7 +2663,12 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
   // Admin CRUD
   const updatePolicyCard = (id: string, updates: Partial<PolicyCard>) => {
     takeSnapshot();
-    setPolicyCardsState(prev => prev.map(c => c.id === id ? { ...c, ...updates } : c));
+    setPolicyCardsState(prev => prev.map(c => {
+      if (c.id !== id) return c;
+      // A claimed policy card stays consumed until the game reset flow clears it.
+      if (c.isUsed && updates.isUsed === false) return { ...c, ...updates, isUsed: true };
+      return { ...c, ...updates };
+    }));
   };
 
   const updateCrisisCard = (id: string, updates: Partial<CrisisCard>) => {
@@ -2463,18 +2682,37 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const updateMissionCard = (id: string, updates: Partial<MissionCard>) => {
     takeSnapshot();
-    setMissionCardsState(prev => prev.map(c => c.id === id ? { ...c, ...updates } : c));
+    const updated = missionCardsRef.current.map(c => c.id === id ? { ...c, ...updates } : c);
+    missionCardsRef.current = updated;
+    setMissionCardsState(updated);
+    saveLocalState('pt_mission_cards', updated);
+    broadcastGameEvent({ type: 'STATE_SYNC', payload: { missionCards: updated } });
   };
 
   const updateOpportunityCard = (id: string, updates: Partial<OpportunityCard>) => {
     takeSnapshot();
-    setOpportunityCardsState(prev => prev.map(c => c.id === id ? { ...c, ...updates } : c));
+    const updated = opportunityCardsRef.current.map(c => c.id === id ? { ...c, ...updates } : c);
+    opportunityCardsRef.current = updated;
+    setOpportunityCardsState(updated);
+    saveLocalState('pt_opp_cards', updated);
+    broadcastGameEvent({ type: 'STATE_SYNC', payload: { opportunityCards: updated } });
   };
 
   const resetDeckCards = (deckType: 'policy' | 'crisis' | 'mission' | 'opportunity') => {
     takeSnapshot();
     if (deckType === 'policy') {
-      setPolicyCardsState(prev => prev.map(c => ({ ...c, isUsed: false, usedByPlayerId: undefined, usedAtRound: undefined })));
+      // Used Policy Card codes remain USED for the rest of the running session.
+      // Only a new game session resets the policy deck to available.
+      const isSetupStage = settingsRef.current.status === 'setup';
+      const updated = policyCardsRef.current.map(c =>
+        c.isUsed && !isSetupStage
+          ? c
+          : { ...c, isUsed: false, usedByPlayerId: undefined, usedAtRound: undefined }
+      );
+      policyCardsRef.current = updated;
+      setPolicyCardsState(updated);
+      saveLocalState('pt_policy_cards', updated);
+      broadcastGameEvent({ type: 'STATE_SYNC', payload: { policyCards: updated } });
     } else if (deckType === 'crisis') {
       const updated = crisisCardsRef.current.map(c => ({ ...c, isUsed: false, usedByPlayerId: undefined, selectedOption: undefined, usedAtRound: undefined }));
       crisisCardsRef.current = updated;
@@ -2482,9 +2720,17 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
       saveLocalState('pt_crisis_cards', updated);
       broadcastGameEvent({ type: 'STATE_SYNC', payload: { crisisCards: updated } });
     } else if (deckType === 'mission') {
-      setMissionCardsState(prev => prev.map(c => ({ ...c, status: 'available', assignedPlayerId: undefined, isUsed: false })));
+      const updated = missionCardsRef.current.map(c => ({ ...c, status: 'available' as const, assignedPlayerId: undefined, isUsed: false }));
+      missionCardsRef.current = updated;
+      setMissionCardsState(updated);
+      saveLocalState('pt_mission_cards', updated);
+      broadcastGameEvent({ type: 'STATE_SYNC', payload: { missionCards: updated } });
     } else if (deckType === 'opportunity') {
-      setOpportunityCardsState(prev => prev.map(c => ({ ...c, isUsed: false, assignedPlayerId: undefined })));
+      const updated = opportunityCardsRef.current.map(c => ({ ...c, isUsed: false, assignedPlayerId: undefined }));
+      opportunityCardsRef.current = updated;
+      setOpportunityCardsState(updated);
+      saveLocalState('pt_opp_cards', updated);
+      broadcastGameEvent({ type: 'STATE_SYNC', payload: { opportunityCards: updated } });
     }
     addLog('game_control', `Reset ${deckType.toUpperCase()} deck cards to available.`);
     soundEffects.playClick();
@@ -2498,9 +2744,13 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
     } else if (deckType === 'crisis') {
       setCrisisCardsState(prev => prev.map(c => c.id === cardId ? { ...c, image: dataUrl } : c));
     } else if (deckType === 'mission') {
-      setMissionCardsState(prev => prev.map(c => c.id === cardId ? { ...c, image: dataUrl } : c));
+      const updated = missionCardsRef.current.map(c => c.id === cardId ? { ...c, image: dataUrl } : c);
+      missionCardsRef.current = updated;
+      setMissionCardsState(updated);
     } else if (deckType === 'opportunity') {
-      setOpportunityCardsState(prev => prev.map(c => c.id === cardId ? { ...c, image: dataUrl } : c));
+      const updated = opportunityCardsRef.current.map(c => c.id === cardId ? { ...c, image: dataUrl } : c);
+      opportunityCardsRef.current = updated;
+      setOpportunityCardsState(updated);
     }
     soundEffects.playClick();
   };
@@ -2519,9 +2769,30 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const updateGameSettings = (updates: Partial<GameSettings>) => {
     takeSnapshot();
-    const updatedSettings = { ...settingsRef.current, ...updates };
+    const base = settingsRef.current;
+    const nextDurationMinutes = clampGameDurationMinutes(
+      updates.gameDurationMinutes ?? base.gameDurationMinutes ?? DEFAULT_SETTINGS.gameDurationMinutes
+    );
+    const nextDurationSeconds = getGameDurationSeconds(nextDurationMinutes);
+    const durationChanged = nextDurationMinutes !== base.gameDurationMinutes;
+
+    const updatedSettings: GameSettings = {
+      ...base,
+      ...updates,
+      economicIntervalSeconds: ECONOMIC_INTERVAL_SECONDS,
+      gameDurationMinutes: nextDurationMinutes,
+      // If duration mode is changed (from setup), keep timer preview in sync.
+      gameTimerRemainingSeconds: durationChanged && base.status === 'setup'
+        ? nextDurationSeconds
+        : (updates.gameTimerRemainingSeconds ?? base.gameTimerRemainingSeconds),
+      gameTimerRunning: base.status === 'setup' ? false : (updates.gameTimerRunning ?? base.gameTimerRunning),
+      gameTimerEndsAt: base.status === 'setup' ? null : (updates.gameTimerEndsAt ?? base.gameTimerEndsAt),
+    };
+
     settingsRef.current = updatedSettings;
     setSettingsState(updatedSettings);
+    saveLocalState('pt_settings', updatedSettings);
+    broadcastGameEvent({ type: 'STATE_SYNC', payload: { settings: updatedSettings } });
   };
 
   // Image assets
@@ -2852,7 +3123,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
       timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
       round: currentSettings.currentRound,
       type: 'game_control',
-      description: `Host mengatur giliran aktif ke ${target.name} (${target.color.toUpperCase()}).`,
+      description: `Giliran aktif diatur ke ${target.name} (${target.color.toUpperCase()}).`,
     };
     const updatedLogs = [turnLogEntry, ...logsRef.current];
 
@@ -2955,6 +3226,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const exportGameState = (): string => {
     return JSON.stringify({
       version: '1.0.0',
+      crisisDeckVersion: CRISIS_DECK_VERSION,
       exportedAt: new Date().toISOString(),
       players,
       territories,
@@ -2992,15 +3264,23 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
         saveLocalState('pt_policy_cards', data.policyCards);
       }
       if (data.crisisCards) {
-        crisisCardsRef.current = data.crisisCards;
-        setCrisisCardsState(data.crisisCards);
-        saveLocalState('pt_crisis_cards', data.crisisCards);
+        const importedCrises = data.crisisDeckVersion === CRISIS_DECK_VERSION
+          ? data.crisisCards
+          : mergeCrisisDeckWithDefaults(data.crisisCards);
+        crisisCardsRef.current = importedCrises;
+        setCrisisCardsState(importedCrises);
+        saveLocalState('pt_crisis_cards', importedCrises);
+        if (typeof window !== 'undefined') {
+          window.localStorage.setItem('pt_crisis_cards_version', CRISIS_DECK_VERSION);
+        }
       }
       if (data.missionCards) {
+        missionCardsRef.current = data.missionCards;
         setMissionCardsState(data.missionCards);
         saveLocalState('pt_mission_cards', data.missionCards);
       }
       if (data.opportunityCards) {
+        opportunityCardsRef.current = data.opportunityCards;
         setOpportunityCardsState(data.opportunityCards);
         saveLocalState('pt_opp_cards', data.opportunityCards);
       }
@@ -3010,9 +3290,22 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
         saveLocalState('pt_logs', data.logs);
       }
       if (data.settings) {
-        settingsRef.current = data.settings;
-        setSettingsState(data.settings);
-        saveLocalState('pt_settings', data.settings);
+        const importedDuration = clampGameDurationMinutes(
+          (data.settings as Partial<GameSettings>)?.gameDurationMinutes ?? DEFAULT_SETTINGS.gameDurationMinutes
+        );
+        const normalizedSettings: GameSettings = {
+          ...DEFAULT_SETTINGS,
+          ...data.settings,
+          economicIntervalSeconds: ECONOMIC_INTERVAL_SECONDS,
+          gameDurationMinutes: importedDuration,
+          gameTimerRemainingSeconds: Math.min(
+            getGameDurationSeconds(importedDuration),
+            Math.max(0, (data.settings as Partial<GameSettings>)?.gameTimerRemainingSeconds ?? getGameDurationSeconds(importedDuration))
+          ),
+        };
+        settingsRef.current = normalizedSettings;
+        setSettingsState(normalizedSettings);
+        saveLocalState('pt_settings', normalizedSettings);
       }
       if (data.economyConfig) {
         economyConfigRef.current = data.economyConfig;
@@ -3071,11 +3364,8 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
       skipPendingClaim,
 
       setPlayers: setPlayersState,
+      setPlayerCount,
       updatePlayer,
-      adjustPlayerBudget,
-      adjustPlayerVP,
-      addPlayer,
-      removePlayer,
 
       startGame,
       pauseGame,
@@ -3085,7 +3375,6 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
       triggerEconomicRound,
       resetEconomicTimer,
-      setEconomicInterval,
       closeIncomeSummary,
 
       claimTerritory,

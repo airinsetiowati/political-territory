@@ -27,8 +27,7 @@ export const DiceSection: React.FC = () => {
     diceState,
     rollDice,
     nextTurn,
-    setActiveTurnPlayer,
-    openModal
+    setActiveTurnPlayer
   } = useGame();
 
   const [displayValue, setDisplayValue] = useState<number | null>(diceState.currentValue ?? null);
@@ -109,11 +108,7 @@ export const DiceSection: React.FC = () => {
   const handleClaimClick = () => {
     if (!isMyTurn || !turnOwnerPlayer || !hasActiveClaim) return;
     setErrorMessage(null);
-    openModal('QUICK_CARD_ENTRY', {
-      playerId: turnOwnerPlayer.id,
-      rollerId: turnOwnerPlayer.id,
-      claimId: activePlayerClaim?.id,
-    });
+    document.getElementById('map-section')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
 
   const handleNextTurnClick = () => {
@@ -280,7 +275,7 @@ export const DiceSection: React.FC = () => {
               ) : hasActiveClaim ? (
                 <span className="inline-flex items-center gap-1 text-[#2e6d34] font-bold">
                   <CheckCircle2 className="w-3.5 h-3.5 text-[#10B981]" />
-                  Giliran Claim: {turnOwnerPlayer?.name} — pilih wilayah di peta atau input kartu
+                  Giliran Claim: {turnOwnerPlayer?.name} — pilih wilayah di peta lalu masukkan kode Policy Card
                 </span>
               ) : (
                 <span>Tekan tombol untuk melempar dadu ({turnOwnerPlayer?.name})</span>
@@ -329,7 +324,7 @@ export const DiceSection: React.FC = () => {
                     ? 'bg-[#253451] hover:bg-[#1C273D] text-[#F4CE70] cursor-pointer'
                     : 'bg-[#EAE9E3] text-[#253451]/40 cursor-not-allowed'
                 }`}
-                title={`Arahkan proses klaim wilayah untuk ${turnOwnerPlayer?.name}`}
+                title={`Pilih wilayah di peta untuk klaim ${turnOwnerPlayer?.name}`}
               >
                 <Flag className="w-3.5 h-3.5 shrink-0" />
                 <span className="truncate">Klaim ({turnOwnerPlayer?.name})</span>

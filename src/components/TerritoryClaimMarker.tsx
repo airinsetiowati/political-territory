@@ -37,9 +37,6 @@ export const TerritoryClaimMarker: React.FC<TerritoryClaimMarkerProps> = ({
   showLabel = false,
   selectionState = null,
   markerWidthPercent = 4.6,
-  intervalLabel,
-  effectiveIncome,
-  effectivePoints,
   onClick,
   onMouseDown,
   onMouseEnter,
@@ -141,7 +138,7 @@ export const TerritoryClaimMarker: React.FC<TerritoryClaimMarkerProps> = ({
             <span>{territory.name}</span>
           </div>
           <div className="text-[10px] text-amber-300 font-mono mt-0.5">
-            +{effectiveIncome ?? territory.baseIncome} GB{intervalLabel ? ` / ${intervalLabel}` : ''} • +{effectivePoints ?? territory.basePoints} VP • {owner ? owner.name : 'Belum Dikuasai'}
+            {owner ? `OWNED / Sudah Dikuasai — ${owner.name}` : 'AVAILABLE / Belum Dikuasai'}
           </div>
           <div className="w-2 h-2 bg-[#253451] rotate-45 absolute -bottom-1 left-1/2 -translate-x-1/2" />
         </div>

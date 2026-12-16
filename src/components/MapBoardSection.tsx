@@ -4,38 +4,24 @@ import {
   ZoomOut,
   RotateCcw,
   Eye,
-  EyeOff,
-  X,
-  AlertTriangle,
-  MapPin
+  EyeOff
 } from 'lucide-react';
 import { useGame } from '../context/GameContext';
 import { Territory } from '../types/game';
-import { ORIGINAL_BOARD_MAP, CATEGORY_NAMES } from '../utils/categoryAssets';
+import { ORIGINAL_BOARD_MAP } from '../utils/categoryAssets';
 import { TerritoryClaimMarker } from './TerritoryClaimMarker';
-import {
-  formatEconomicInterval,
-  getTerritoryBaseIncome,
-  getTerritoryBasePoints,
-} from '../utils/incomeFormat';
 
 export const MapBoardSection: React.FC = () => {
   const {
     territories,
     players,
-    policyCards,
     settings,
-    economyConfig,
     activePlayer,
     claimTurnPlayer,
     activePendingClaim,
-    activePolicySelection,
-    clearActivePolicySelection,
     diceState,
     openModal
   } = useGame();
-
-  const intervalLabel = formatEconomicInterval(settings.economicIntervalSeconds);
 
   // Zoom state (map position is locked at center; pan/drag is disabled)
   const [zoom, setZoom] = useState(1);
@@ -45,26 +31,6 @@ export const MapBoardSection: React.FC = () => {
   const [selectedOwner, setSelectedOwner] = useState<string>('all');
   const [showLabels, setShowLabels] = useState(false);
   const [hoveredTerritoryId, setHoveredTerritoryId] = useState<string | null>(null);
-  const [selectionAlert, setSelectionAlert] = useState<string | null>(null);
-
-  const activePolicyCard = activePolicySelection
-    ? policyCards.find(c => c.code.toUpperCase() === activePolicySelection.cardCode.toUpperCase()) || null
-    : null;
-  const isPolicySelectionValid = Boolean(
-    activePolicyCard && !(activePolicyCard.isUsed && !activePolicyCard.isReusable)
-  );
-  const policySelectionPlayer = activePolicySelection?.playerId
-    ? players.find(p => p.id === activePolicySelection.playerId) || activePlayer
-    : activePlayer;
-
-  useEffect(() => {
-    if (activePolicySelection && !isPolicySelectionValid) {
-      clearActivePolicySelection();
-    }
-    if (!activePolicySelection) {
-      setSelectionAlert(null);
-    }
-  }, [activePolicySelection, isPolicySelectionValid]);
 
   const containerRef = useRef<HTMLDivElement>(null);
 
@@ -90,32 +56,15 @@ export const MapBoardSection: React.FC = () => {
     return () => el.removeEventListener('wheel', onWheel);
   }, []);
 
-  // Filtered territories (when Policy Card map selection is active, keep full board visible)
-  const filteredTerritories = isPolicySelectionValid
-    ? territories
-    : territories.filter(t => {
-        if (selectedCategory !== 'all' && t.category !== selectedCategory) return false;
-        if (selectedOwner === 'unclaimed' && t.ownerId !== null) return false;
-        if (selectedOwner === 'claimed' && t.ownerId === null) return false;
-        if (selectedOwner !== 'all' && selectedOwner !== 'unclaimed' && selectedOwner !== 'claimed' && t.ownerId !== selectedOwner) {
-          return false;
-        }
-        return true;
-      });
-
-  const eligibleTerritoryIds = new Set(
-    isPolicySelectionValid && activePolicyCard
-      ? territories
-          .filter(
-            t =>
-              t.ownerId === null &&
-              (activePolicyCard.isFreeChoice ||
-                activePolicyCard.category === 'free_choice' ||
-                t.category === activePolicyCard.category)
-          )
-          .map(t => t.id)
-      : []
-  );
+  const filteredTerritories = territories.filter(t => {
+    if (selectedCategory !== 'all' && t.category !== selectedCategory) return false;
+    if (selectedOwner === 'unclaimed' && t.ownerId !== null) return false;
+    if (selectedOwner === 'claimed' && t.ownerId === null) return false;
+    if (selectedOwner !== 'all' && selectedOwner !== 'unclaimed' && selectedOwner !== 'claimed' && t.ownerId !== selectedOwner) {
+      return false;
+    }
+    return true;
+  });
 
   const claimedTotal = territories.filter(t => t.ownerId !== null).length;
 
@@ -162,7 +111,7 @@ export const MapBoardSection: React.FC = () => {
                 )}
               </div>
               <span className="text-[10px] text-[#253451]/60 font-bold block truncate">
-                Klik marker wilayah di peta untuk klaim area &amp; cek kartu kompatibel
+                Klik marker wilayah di peta untuk melihat info &amp; klaim dengan kode Policy Card
               </span>
             </div>
           </div>
@@ -244,63 +193,6 @@ export const MapBoardSection: React.FC = () => {
         </div>
       </div>
 
-      {/* Policy Card Map Selection Banner */}
-      {isPolicySelectionValid && activePolicyCard && (
-        <div className="p-3 rounded-2xl bg-amber-50 border-2 border-[#F4CE70] flex flex-wrap items-center justify-between gap-2 animate-in fade-in duration-200">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-8 h-8 rounded-xl bg-[#253451] text-[#F4CE70] flex items-center justify-center shrink-0">
-              <MapPin className="w-4 h-4" />
-            </div>
-            <div className="min-w-0">
-              <div className="flex items-center gap-1.5 flex-wrap">
-                <span className="font-mono text-[11px] font-black px-2 py-0.5 rounded bg-[#253451] text-[#F4CE70]">
-                  {activePolicyCard.code}
-                </span>
-                <span className="text-xs font-display font-black text-[#253451]">
-                  {activePolicyCard.isFreeChoice || activePolicyCard.category === 'free_choice'
-                    ? 'Free Territory (Pilih Kategori Mana Saja)'
-                    : `Kategori: ${CATEGORY_NAMES[activePolicyCard.category]}`}
-                </span>
-                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-white border border-amber-300 text-[#253451]">
-                  Pemain: {policySelectionPlayer?.name}
-                </span>
-              </div>
-              <p className="text-[11px] font-bold text-amber-900 mt-0.5">
-                Pilih 1 wilayah kosong yang disorot pada peta ({eligibleTerritoryIds.size} tersedia) untuk menampilkan konfirmasi Claim.
-              </p>
-            </div>
-          </div>
-
-          <button
-            type="button"
-            onClick={() => {
-              clearActivePolicySelection();
-              setSelectionAlert(null);
-            }}
-            className="px-3 py-1.5 rounded-xl bg-white hover:bg-red-50 text-red-600 border border-red-200 text-[11px] font-extrabold flex items-center gap-1 transition shrink-0"
-          >
-            <X className="w-3.5 h-3.5" />
-            <span>Batal</span>
-          </button>
-        </div>
-      )}
-
-      {selectionAlert && (
-        <div className="p-2.5 rounded-xl bg-red-50 border border-red-200 text-xs font-bold text-red-700 flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <AlertTriangle className="w-4 h-4 shrink-0 text-red-500" />
-            <span>{selectionAlert}</span>
-          </div>
-          <button
-            type="button"
-            onClick={() => setSelectionAlert(null)}
-            className="text-red-500 hover:text-red-700 p-0.5"
-          >
-            <X className="w-3.5 h-3.5" />
-          </button>
-        </div>
-      )}
-
       {/* Proportional Board Canvas: locked at center, zoom-only without drag/pan */}
       <div
         ref={containerRef}
@@ -319,7 +211,7 @@ export const MapBoardSection: React.FC = () => {
             <img
               src={mapSrc}
               alt="Political Territory Original Board Game Map"
-              className="block max-w-full max-h-[600px] w-auto h-auto rounded-xl select-none pointer-events-none"
+              className="block max-w-full max-h-[600px] lg:max-h-[340px] w-auto h-auto rounded-xl select-none pointer-events-none"
               draggable={false}
               onError={(e) => {
                 const target = e.currentTarget;
@@ -333,9 +225,6 @@ export const MapBoardSection: React.FC = () => {
             <div className="absolute inset-0 pointer-events-none">
               {filteredTerritories.map((t: Territory) => {
                 const owner = t.ownerId ? players.find(p => p.id === t.ownerId) || null : null;
-                const selectionState = isPolicySelectionValid
-                  ? (eligibleTerritoryIds.has(t.id) ? 'eligible' : 'ineligible')
-                  : null;
                 return (
                   <TerritoryClaimMarker
                     key={t.id}
@@ -343,37 +232,9 @@ export const MapBoardSection: React.FC = () => {
                     owner={owner}
                     isHovered={hoveredTerritoryId === t.id}
                     showLabel={showLabels}
-                    selectionState={selectionState}
                     markerWidthPercent={4.6}
-                    intervalLabel={intervalLabel}
-                    effectiveIncome={getTerritoryBaseIncome(t, economyConfig)}
-                    effectivePoints={getTerritoryBasePoints(t, economyConfig)}
                     onClick={(e) => {
                       e.stopPropagation();
-                      if (isPolicySelectionValid && activePolicyCard) {
-                        if (!eligibleTerritoryIds.has(t.id)) {
-                          if (t.ownerId) {
-                            setSelectionAlert(
-                              `Wilayah "${t.name}" sudah dikuasai oleh ${owner?.name || 'pemain lain'} dan tidak boleh dipilih.`
-                            );
-                          } else {
-                            setSelectionAlert(
-                              `Wilayah "${t.name}" (${CATEGORY_NAMES[t.category]}) tidak sesuai dengan kategori kartu ${activePolicyCard.code} (${activePolicyCard.category.toUpperCase()}).`
-                            );
-                          }
-                          return;
-                        }
-                        setSelectionAlert(null);
-                        openModal('TERRITORY_DETAIL', {
-                          territoryId: t.id,
-                          playerId: activePolicySelection?.playerId || claimTurnPlayer?.id || activePlayer?.id,
-                          rollerId: activePolicySelection?.rollerId || claimTurnPlayer?.id || undefined,
-                          claimId: activePolicySelection?.claimId || activePendingClaim?.id || undefined,
-                          cardCode: activePolicyCard.code,
-                          fromPolicySelection: true,
-                        });
-                        return;
-                      }
                       openModal('TERRITORY_DETAIL', {
                         territoryId: t.id,
                         playerId: claimTurnPlayer?.id || activePlayer?.id,

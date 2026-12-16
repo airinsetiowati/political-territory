@@ -7,6 +7,7 @@ import {
   QrCode
 } from 'lucide-react';
 import { useGame } from '../context/GameContext';
+import { getCardAsset, EVENT_CARD_BACK } from '../utils/cardAssets';
 
 export const CrisisManagementPage: React.FC = () => {
   const { 
@@ -136,11 +137,11 @@ export const CrisisManagementPage: React.FC = () => {
           >
             <div className="h-56 bg-[#F8F5EC] p-3 border-b border-[#EAE9E3] flex items-center justify-center">
               <img
-                src={card.image}
+                src={getCardAsset(card.image, EVENT_CARD_BACK)}
                 alt={card.title}
                 className="w-full h-full object-contain rounded-xl drop-shadow-sm"
                 onError={(e) => {
-                  (e.target as HTMLImageElement).src = '/game-assets/event-back';
+                  (e.target as HTMLImageElement).src = EVENT_CARD_BACK;
                 }}
               />
             </div>

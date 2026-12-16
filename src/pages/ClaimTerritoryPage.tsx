@@ -1,23 +1,14 @@
 import React, { useState, useEffect } from 'react';
 import { 
   Flag, 
-  Search, 
   CheckCircle, 
   AlertTriangle, 
-  Coins, 
-  Award, 
-  TrendingUp, 
-  MapPin, 
-  QrCode 
+  MapPin 
 } from 'lucide-react';
 import { useGame } from '../context/GameContext';
 import { Territory } from '../types/game';
 import { CategoryLogo } from '../components/CategoryLogo';
-import { TerritoryClaimIncomeInfo } from '../components/TerritoryClaimIncomeInfo';
 import {
-  formatEconomicInterval,
-  getTerritoryBaseIncome,
-  getTerritoryBasePoints,
   getTerritoryClaimCost,
 } from '../utils/incomeFormat';
 
@@ -32,7 +23,6 @@ export const ClaimTerritoryPage: React.FC = () => {
     devicePlayerId,
     settings,
     economyConfig,
-    calculatePlayerIncome,
     claimTerritory
   } = useGame();
 
@@ -77,12 +67,9 @@ export const ClaimTerritoryPage: React.FC = () => {
   const claimDiceValue = selectedClaim?.diceValue ?? (hasRolled ? diceState.currentValue : null);
   const selectedTerritory = territories.find(t => t.id === selectedTerritoryId);
   const unclaimedTerritories = territories.filter(t => t.ownerId === null);
-  const intervalLabel = formatEconomicInterval(settings.economicIntervalSeconds);
-  const selectedPlayerIncome = selectedPlayer ? calculatePlayerIncome(selectedPlayer).totalIncome : undefined;
 
   const handleSelectTerritory = (t: Territory) => {
     setSelectedTerritoryId(t.id);
-    setCardCode(t.code);
     setStatusMessage(null);
   };
 
@@ -247,17 +234,8 @@ export const ClaimTerritoryPage: React.FC = () => {
                     </div>
                     <div className="text-right font-mono font-bold">
                       <div className="text-[#253451]">Biaya: {getTerritoryClaimCost(selectedTerritory, economyConfig)} GB</div>
-                      <div className="text-[#73B77A]">+{getTerritoryBaseIncome(selectedTerritory, economyConfig)} GB / {intervalLabel}</div>
                     </div>
                   </div>
-
-                  <TerritoryClaimIncomeInfo
-                    territory={selectedTerritory}
-                    economyConfig={economyConfig}
-                    economicIntervalSeconds={settings.economicIntervalSeconds}
-                    selectedPlayer={selectedPlayer}
-                    selectedPlayerCurrentIncome={selectedPlayerIncome}
-                  />
                 </div>
               ) : (
                 <div className="p-4 bg-[#F8F5EC] rounded-2xl border border-dashed border-[#EAE9E3] text-center text-xs text-[#253451]/50 italic">
@@ -352,8 +330,6 @@ export const ClaimTerritoryPage: React.FC = () => {
 
                   <div className="pt-2 border-t border-[#EAE9E3] flex justify-between items-center text-[11px] font-mono font-bold">
                     <span className="text-[#253451]">{getTerritoryClaimCost(t, economyConfig)} GB</span>
-                    <span className="text-[#73B77A]">+{getTerritoryBaseIncome(t, economyConfig)} GB / {intervalLabel}</span>
-                    <span className="text-[#3B82F6]">+{getTerritoryBasePoints(t, economyConfig)} VP</span>
                   </div>
                 </div>
               );

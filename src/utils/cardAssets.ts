@@ -5,7 +5,9 @@ import defaultEventBack from '../../event/belakang event card.png';
 import defaultPolicyBack from '../../policy card/belakang policy card.png';
 
 // Eager glob imports for all categories
-const crisisModules = import.meta.glob('../../event/crisis/*.png', { eager: true, import: 'default' }) as Record<string, string>;
+// Prefer the updated crisis deck folder (`event/up crisis`) and fall back to legacy `event/crisis` if present.
+const upCrisisModules = import.meta.glob('../../event/up crisis/*.png', { eager: true, import: 'default' }) as Record<string, string>;
+const legacyCrisisModules = import.meta.glob('../../event/crisis/*.png', { eager: true, import: 'default' }) as Record<string, string>;
 const missionModules = import.meta.glob('../../event/mission/*.png', { eager: true, import: 'default' }) as Record<string, string>;
 const oppModules = import.meta.glob('../../event/opportunity/*.png', { eager: true, import: 'default' }) as Record<string, string>;
 const policyModules = import.meta.glob('../../policy card/*.png', { eager: true, import: 'default' }) as Record<string, string>;
@@ -14,8 +16,9 @@ export const EVENT_CARD_BACK = defaultEventBack;
 export const POLICY_CARD_BACK = defaultPolicyBack;
 
 export function getCrisisImageUrl(num: number | string): string {
-  const targetKey = `../../event/crisis/crisis (${num}).png`;
-  return crisisModules[targetKey] || `/game-assets/crisis/crisis (${num}).png`;
+  const upKey = `../../event/up crisis/crisis (${num}).png`;
+  const legacyKey = `../../event/crisis/crisis (${num}).png`;
+  return upCrisisModules[upKey] || legacyCrisisModules[legacyKey] || `/game-assets/crisis/crisis (${num}).png`;
 }
 
 export function getMissionImageUrl(num: number | string): string {

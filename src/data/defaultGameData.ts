@@ -8,6 +8,13 @@ import {
   OpportunityCard,
   Player
 } from '../types/game';
+import {
+  ECONOMIC_INTERVAL_SECONDS,
+  GAME_DURATION_MINUTES,
+  GAME_DURATION_SECONDS,
+  MIN_PLAYERS,
+  createPlayersForCount,
+} from './gameConfig';
 
 export const DEFAULT_ECONOMY: EconomyConfig = {
   politics: { basePoints: 15, claimCost: 7, baseIncome: 2 },
@@ -726,25 +733,28 @@ export const DEFAULT_POLICY_CARDS: PolicyCard[] = [
   })),
 ];
 
-// 20 Crisis Cards
+// 20 Crisis Cards (updated to match event/up crisis artwork while preserving all original consequences)
+// Consequence values are intentionally kept from the legacy deck:
+// - CRS-01..CRS-05: original per-card values.
+// - CRS-06..CRS-20: A = -12 GB, B = -8 GB, C = -4 VP, decline = -8 VP.
 export const DEFAULT_CRISIS_CARDS: CrisisCard[] = [
   {
     id: 'crisis-1',
     code: 'CRS-01',
     title: 'Krisis Ekonomi',
-    description: 'Nilai mata uang mengalami penurunan drastis dan harga barang melonjak tinggi, menyebabkan daya beli masyarakat menurun.',
+    description: 'Nilai mata uang mengalami penurunan drastis dan harga barang melonjak tinggi, menyebabkan daya beli masyarakat menurun. Kebijakan ekonomi apa yang akan Anda ambil untuk memulihkan pasar dan melindungi daya beli warga?',
     image: '/game-assets/crisis/crisis (1).png',
     options: [
-      { id: 'A', text: 'Gunakan 15 GB untuk menstabilkan pasar dan nilai mata uang', costGB: 15, rewardGB: 0, pointChange: 0, description: 'Stabilkan moneter (-15 GB)' },
-      { id: 'B', text: 'Gunakan 10 GB untuk memberikan subsidi kebutuhan pokok', costGB: 10, rewardGB: 0, pointChange: 0, description: 'Subsidi pangan dasar (-10 GB)' },
-      { id: 'C', text: 'Naikkan pajak sektor usaha untuk menambah pemasukan negara (kehilangan 5 Point)', costGB: 0, rewardGB: 0, pointChange: -5, description: 'Kenaikan pajak (-5 VP)' }
+      { id: 'A', text: 'Lakukan intervensi untuk menjaga keseimbangan pasar dan mata uang', costGB: 15, rewardGB: 0, pointChange: 0, description: 'Intervensi stabilisasi pasar & mata uang (-15 GB)' },
+      { id: 'B', text: 'Terapkan program perlindungan masyarakat melalui penyediaan kebutuhan pokok', costGB: 10, rewardGB: 0, pointChange: 0, description: 'Program perlindungan kebutuhan pokok (-10 GB)' },
+      { id: 'C', text: 'Naikkan pajak sektor usaha untuk menambah pemasukan negara', costGB: 0, rewardGB: 0, pointChange: -5, description: 'Kenaikan pajak sektor usaha (-5 VP)' }
     ],
     declineOption: {
       text: 'Tidak memilih penanganan krisis ekonomi',
       costGB: 0,
       rewardGB: 0,
       pointChange: -10,
-      description: 'Kehilangan 10 Point karena kelalaian krisis'
+      description: 'Kehilangan 10 Point karena kelalaian krisis ekonomi'
     },
     isUsed: false,
     isReusable: false,
@@ -753,12 +763,12 @@ export const DEFAULT_CRISIS_CARDS: CrisisCard[] = [
     id: 'crisis-2',
     code: 'CRS-02',
     title: 'Krisis Politik',
-    description: 'Perselisihan antarkelompok politik menyebabkan pemerintahan tidak stabil dan menghambat pengambilan keputusan.',
+    description: 'Perselisihan antarkelompok politik menyebabkan pemerintahan tidak stabil dan menghambat pengambilan keputusan. Langkah politik apa yang akan Anda tempuh untuk mengembalikan stabilitas pemerintahan?',
     image: '/game-assets/crisis/crisis (2).png',
     options: [
-      { id: 'A', text: 'Gunakan 14 GB untuk menyelenggarakan perundingan politik nasional', costGB: 14, rewardGB: 0, pointChange: 0, description: 'Konsolidasi nasional (-14 GB)' },
-      { id: 'B', text: 'Gunakan 9 GB untuk membentuk koalisi pemerintahan', costGB: 9, rewardGB: 0, pointChange: 0, description: 'Membentuk koalisi (-9 GB)' },
-      { id: 'C', text: 'Berikan kompromi politik kepada kelompok oposisi (kehilangan 4 Point)', costGB: 0, rewardGB: 0, pointChange: -4, description: 'Kompromi oposisi (-4 VP)' }
+      { id: 'A', text: 'Selenggarakan perundingan politik nasional untuk memperkuat stabilitas pemerintahan', costGB: 14, rewardGB: 0, pointChange: 0, description: 'Perundingan politik nasional (-14 GB)' },
+      { id: 'B', text: 'Laksanakan konsolidasi politik untuk menjaga stabilitas pemerintahan', costGB: 9, rewardGB: 0, pointChange: 0, description: 'Konsolidasi politik pemerintahan (-9 GB)' },
+      { id: 'C', text: 'Jalin kesepakatan politik dengan kelompok oposisi demi menjaga stabilitas pemerintahan', costGB: 0, rewardGB: 0, pointChange: -4, description: 'Kompromi dengan kelompok oposisi (-4 VP)' }
     ],
     declineOption: {
       text: 'Tidak memilih penanganan krisis politik',
@@ -774,19 +784,19 @@ export const DEFAULT_CRISIS_CARDS: CrisisCard[] = [
     id: 'crisis-3',
     code: 'CRS-03',
     title: 'Krisis Pangan',
-    description: 'Gagal panen menyebabkan persediaan bahan pangan menurun dan harga kebutuhan pokok meningkat.',
+    description: 'Gagal panen menyebabkan persediaan bahan pangan menurun dan harga kebutuhan pokok meningkat. Strategi pangan apa yang akan Anda jalankan untuk menjaga ketersediaan bahan pokok?',
     image: '/game-assets/crisis/crisis (3).png',
     options: [
-      { id: 'A', text: 'Gunakan 15 GB untuk mengimpor bahan pangan', costGB: 15, rewardGB: 0, pointChange: 0, description: 'Impor darurat pangan (-15 GB)' },
-      { id: 'B', text: 'Gunakan 10 GB untuk memberikan subsidi kepada pedagang bahan pokok', costGB: 10, rewardGB: 0, pointChange: 0, description: 'Subsidi pedagang (-10 GB)' },
-      { id: 'C', text: 'Lakukan pembatasan distribusi pangan ke luar wilayah (kehilangan 3 Point)', costGB: 0, rewardGB: 0, pointChange: -3, description: 'Embargo distribusi (-3 VP)' }
+      { id: 'A', text: 'Laksanakan kerja sama perdagangan internasional untuk memenuhi kebutuhan pangan nasional', costGB: 15, rewardGB: 0, pointChange: 0, description: 'Impor & kerja sama pangan internasional (-15 GB)' },
+      { id: 'B', text: 'Jalankan program dukungan bagi pedagang untuk menjaga kestabilan pasokan dan harga kebutuhan pokok', costGB: 10, rewardGB: 0, pointChange: 0, description: 'Program dukungan & subsidi pedagang (-10 GB)' },
+      { id: 'C', text: 'Terapkan penyesuaian kebijakan perdagangan dan distribusi pangan nasional', costGB: 0, rewardGB: 0, pointChange: -3, description: 'Penyesuaian & pembatasan distribusi pangan (-3 VP)' }
     ],
     declineOption: {
       text: 'Tidak memilih penanganan krisis pangan',
       costGB: 0,
       rewardGB: 0,
       pointChange: -9,
-      description: 'Kehilangan 9 Point kelaparan wilayah'
+      description: 'Kehilangan 9 Point akibat krisis pangan'
     },
     isUsed: false,
     isReusable: false,
@@ -795,12 +805,12 @@ export const DEFAULT_CRISIS_CARDS: CrisisCard[] = [
     id: 'crisis-4',
     code: 'CRS-04',
     title: 'Krisis Keamanan',
-    description: 'Meningkatnya aktivitas kelompok kriminal mengancam keamanan masyarakat dan mengganggu aktivitas ekonomi.',
+    description: 'Meningkatnya aktivitas kelompok kriminal mengancam keamanan masyarakat dan mengganggu aktivitas ekonomi. Tindakan keamanan apa yang akan Anda pilih untuk memulihkan ketertiban wilayah?',
     image: '/game-assets/crisis/crisis (4).png',
     options: [
-      { id: 'A', text: 'Gunakan 15 GB untuk memperkuat sistem keamanan wilayah', costGB: 15, rewardGB: 0, pointChange: 0, description: 'Modernisasi aparat (-15 GB)' },
-      { id: 'B', text: 'Gunakan 10 GB untuk meningkatkan patroli dan pengawasan', costGB: 10, rewardGB: 0, pointChange: 0, description: 'Patroli terpadu (-10 GB)' },
-      { id: 'C', text: 'Gunakan 10 GB untuk adakan program mediasi masyarakat', costGB: 10, rewardGB: 0, pointChange: 0, description: 'Mediasi komunitas (-10 GB)' }
+      { id: 'A', text: 'Tingkatkan kesiapsiagaan dan pengawasan keamanan di seluruh wilayah', costGB: 15, rewardGB: 0, pointChange: 0, description: 'Penguatan sistem keamanan wilayah (-15 GB)' },
+      { id: 'B', text: 'Tingkatkan intensitas patroli dan pengawasan untuk menjaga keamanan serta ketertiban wilayah', costGB: 10, rewardGB: 0, pointChange: 0, description: 'Patroli dan pengawasan terpadu (-10 GB)' },
+      { id: 'C', text: 'Selenggarakan program dialog dan mediasi untuk memperkuat kerukunan masyarakat', costGB: 10, rewardGB: 0, pointChange: 0, description: 'Program dialog & mediasi masyarakat (-10 GB)' }
     ],
     declineOption: {
       text: 'Tidak memilih penanganan krisis keamanan',
@@ -816,12 +826,12 @@ export const DEFAULT_CRISIS_CARDS: CrisisCard[] = [
     id: 'crisis-5',
     code: 'CRS-05',
     title: 'Krisis Korupsi',
-    description: 'Sejumlah proyek fasilitas umum tidak selesai sesuai jadwal akibat masalah koordinasi dan pengadaan material.',
+    description: 'Sejumlah proyek fasilitas umum tidak selesai sesuai jadwal akibat masalah koordinasi dan pengadaan material. Langkah tata kelola apa yang akan Anda ambil untuk mengatasi penyimpangan proyek ini?',
     image: '/game-assets/crisis/crisis (5).png',
     options: [
-      { id: 'A', text: 'Gunakan 15 GB untuk melakukan audit dan penyelidikan menyeluruh', costGB: 15, rewardGB: 0, pointChange: 0, description: 'Audit menyeluruh (-15 GB)' },
-      { id: 'B', text: 'Gunakan 9 GB untuk membentuk lembaga pengawasan independen', costGB: 9, rewardGB: 0, pointChange: 0, description: 'Komisi independen (-9 GB)' },
-      { id: 'C', text: 'Lakukan reformasi birokrasi tanpa program pemulihan tambahan (kehilangan 5 Point)', costGB: 0, rewardGB: 0, pointChange: -5, description: 'Reformasi cepat (-5 VP)' }
+      { id: 'A', text: 'Laksanakan pemeriksaan dan evaluasi menyeluruh terhadap tata kelola pemerintahan', costGB: 15, rewardGB: 0, pointChange: 0, description: 'Audit dan pemeriksaan menyeluruh (-15 GB)' },
+      { id: 'B', text: 'Bentuk lembaga independen untuk memperkuat transparansi dan akuntabilitas pemerintahan', costGB: 9, rewardGB: 0, pointChange: 0, description: 'Pembentukan lembaga pengawasan independen (-9 GB)' },
+      { id: 'C', text: 'Laksanakan reformasi birokrasi untuk meningkatkan efektivitas dan kinerja lembaga pemerintahan', costGB: 0, rewardGB: 0, pointChange: -5, description: 'Reformasi birokrasi cepat (-5 VP)' }
     ],
     declineOption: {
       text: 'Tidak memilih penanganan krisis korupsi',
@@ -833,42 +843,321 @@ export const DEFAULT_CRISIS_CARDS: CrisisCard[] = [
     isUsed: false,
     isReusable: false,
   },
-  // Cards 6 to 20
-  ...[6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20].map(num => ({
-    id: `crisis-${num}`,
-    code: `CRS-${num < 10 ? '0' + num : num}`,
-    title: num === 6 ? 'Krisis Infrastruktur' :
-           num === 7 ? 'Krisis Air Bersih' :
-           num === 8 ? 'Wabah Kesehatan' :
-           num === 9 ? 'Krisis Energi Nasional' :
-           num === 10 ? 'Bencana Lingkungan Hutan' :
-           num === 11 ? 'Kerusuhan Sosial' :
-           num === 12 ? 'Krisis Rantai Pasok' :
-           num === 13 ? 'Kekeringan Parah' :
-           num === 14 ? 'Serangan Siber Birokrasi' :
-           num === 15 ? 'Penurunan Wisata Drastis' :
-           num === 16 ? 'Resesi Industri' :
-           num === 17 ? 'Pencemaran Limbah Berat' :
-           num === 18 ? 'Sengketa Perbatasan Wilayah' :
-           num === 19 ? 'Inflasi Moneter Akut' :
-           'Krisis Darurat Nasional',
-    description: `Situasi darurat nomor ${num} membutuhkan tindakan segera dari kepemimpinan wilayah untuk memulihkan stabilitas negara.`,
-    image: `/game-assets/crisis/crisis (${num}).png`,
+  {
+    id: 'crisis-6',
+    code: 'CRS-06',
+    title: 'Krisis Pengangguran',
+    description: 'Penutupan sejumlah perusahaan menyebabkan meningkatnya angka pengangguran dan menurunnya kesejahteraan masyarakat. Program ketenagakerjaan apa yang akan Anda pilih untuk memulihkan lapangan kerja?',
+    image: '/game-assets/crisis/crisis (6).png',
     options: [
-      { id: 'A' as const, text: `Alokasikan 12 GB anggaran darurat penanggulangan`, costGB: 12, rewardGB: 0, pointChange: 0, description: 'Alokasi penuh 12 GB (-12 GB)' },
-      { id: 'B' as const, text: `Alokasikan 8 GB dengan program penghematan operasional`, costGB: 8, rewardGB: 0, pointChange: 0, description: 'Alokasi terbatas 8 GB (-8 GB)' },
-      { id: 'C' as const, text: `Serahkan pada penanganan lokal dengan risiko penurunan reputasi (-4 Poin)`, costGB: 0, rewardGB: 0, pointChange: -4, description: 'Penanganan lokal (-4 VP)' }
+      { id: 'A', text: 'Luncurkan program pemberdayaan ekonomi masyarakat melalui perluasan kesempatan kerja', costGB: 12, rewardGB: 0, pointChange: 0, description: 'Program perluasan lapangan pekerjaan (-12 GB)' },
+      { id: 'B', text: 'Selenggarakan program pengembangan kompetensi dan keterampilan bagi tenaga kerja', costGB: 8, rewardGB: 0, pointChange: 0, description: 'Pelatihan keterampilan tenaga kerja (-8 GB)' },
+      { id: 'C', text: 'Jalin kemitraan investasi lintas wilayah untuk mendorong pertumbuhan dan pemulihan ekonomi', costGB: 0, rewardGB: 0, pointChange: -4, description: 'Kemitraan investasi lintas wilayah (-4 VP)' }
     ],
     declineOption: {
-      text: 'Abaikan krisis ini tanpa tindakan',
+      text: 'Tidak memilih penanganan krisis pengangguran',
       costGB: 0,
       rewardGB: 0,
       pointChange: -8,
-      description: 'Penalti 8 Point atas kelalaian krisis'
+      description: 'Kehilangan 8 Point akibat meningkatnya pengangguran'
     },
     isUsed: false,
     isReusable: false,
-  }))
+  },
+  {
+    id: 'crisis-7',
+    code: 'CRS-07',
+    title: 'Krisis Kesehatan (Wabah Penyakit)',
+    description: 'Penyebaran penyakit meningkat sehingga fasilitas kesehatan mengalami kelebihan kapasitas dan pelayanan medis terganggu. Kebijakan kesehatan apa yang akan Anda terapkan untuk mengatasi lonjakan pasien?',
+    image: '/game-assets/crisis/crisis (7).png',
+    options: [
+      { id: 'A', text: 'Perluas jangkauan layanan kesehatan untuk meningkatkan akses masyarakat terhadap fasilitas medis', costGB: 12, rewardGB: 0, pointChange: 0, description: 'Perluasan layanan fasilitas kesehatan (-12 GB)' },
+      { id: 'B', text: 'Perkuat kesiapan layanan kesehatan melalui penyediaan kebutuhan medis dan tenaga profesional', costGB: 8, rewardGB: 0, pointChange: 0, description: 'Penyediaan obat-obatan dan tenaga medis (-8 GB)' },
+      { id: 'C', text: 'Terapkan sistem koordinasi rujukan pasien antarfasilitas kesehatan untuk meningkatkan akses pelayanan medis', costGB: 0, rewardGB: 0, pointChange: -4, description: 'Sistem koordinasi rujukan pasien (-4 VP)' }
+    ],
+    declineOption: {
+      text: 'Tidak memilih penanganan krisis kesehatan',
+      costGB: 0,
+      rewardGB: 0,
+      pointChange: -8,
+      description: 'Kehilangan 8 Point akibat terganggunya layanan kesehatan'
+    },
+    isUsed: false,
+    isReusable: false,
+  },
+  {
+    id: 'crisis-8',
+    code: 'CRS-08',
+    title: 'Krisis Energi',
+    description: 'Pasokan energi mengalami gangguan besar sehingga aktivitas industri, komunikasi, dan fasilitas umum terhambat. Langkah penanganan energi apa yang akan Anda ambil untuk memulihkan pasokan listrik?',
+    image: '/game-assets/crisis/crisis (8).png',
+    options: [
+      { id: 'A', text: 'Laksanakan pemulihan dan peningkatan infrastruktur pembangkit listrik nasional', costGB: 12, rewardGB: 0, pointChange: 0, description: 'Perbaikan pembangkit listrik nasional (-12 GB)' },
+      { id: 'B', text: 'Terapkan pengaturan distribusi listrik secara bergilir untuk menjaga kestabilan pasokan energi di wilayah terdampak', costGB: 8, rewardGB: 0, pointChange: 0, description: 'Pemadaman & distribusi listrik bergilir (-8 GB)' },
+      { id: 'C', text: 'Terapkan pengaturan konsumsi energi berdasarkan skala prioritas', costGB: 0, rewardGB: 0, pointChange: -4, description: 'Pembatasan konsumsi energi nonprioritas (-4 VP)' }
+    ],
+    declineOption: {
+      text: 'Tidak memilih penanganan krisis energi',
+      costGB: 0,
+      rewardGB: 0,
+      pointChange: -8,
+      description: 'Kehilangan 8 Point akibat lumpuhnya pasokan energi'
+    },
+    isUsed: false,
+    isReusable: false,
+  },
+  {
+    id: 'crisis-9',
+    code: 'CRS-09',
+    title: 'Krisis Pendidikan',
+    description: 'Kerusakan fasilitas pendidikan dan kekurangan tenaga pengajar menyebabkan proses belajar mengajar terganggu. Kebijakan pendidikan apa yang akan Anda prioritaskan untuk memulihkan kegiatan belajar?',
+    image: '/game-assets/crisis/crisis (9).png',
+    options: [
+      { id: 'A', text: 'Laksanakan program revitalisasi dan peningkatan kualitas fasilitas pendidikan', costGB: 12, rewardGB: 0, pointChange: 0, description: 'Revitalisasi fasilitas pendidikan (-12 GB)' },
+      { id: 'B', text: 'Perkuat kapasitas pendidikan melalui penambahan tenaga pengajar profesional', costGB: 8, rewardGB: 0, pointChange: 0, description: 'Rekrutmen tenaga pengajar tambahan (-8 GB)' },
+      { id: 'C', text: 'Jalin kolaborasi antar wilayah dalam pengembangan sektor pendidikan', costGB: 0, rewardGB: 0, pointChange: -4, description: 'Program kolaborasi pendidikan antarwilayah (-4 VP)' }
+    ],
+    declineOption: {
+      text: 'Tidak memilih penanganan krisis pendidikan',
+      costGB: 0,
+      rewardGB: 0,
+      pointChange: -8,
+      description: 'Kehilangan 8 Point akibat terhentinya proses pendidikan'
+    },
+    isUsed: false,
+    isReusable: false,
+  },
+  {
+    id: 'crisis-10',
+    code: 'CRS-10',
+    title: 'Krisis Infrastruktur (Jalan & Jembatan)',
+    description: 'Kerusakan jalan dan jembatan utama menghambat distribusi barang serta mobilitas masyarakat. Solusi infrastruktur apa yang akan Anda lakukan untuk memulihkan konektivitas wilayah?',
+    image: '/game-assets/crisis/crisis (10).png',
+    options: [
+      { id: 'A', text: 'Prioritaskan pembenahan fasilitas infrastruktur yang mengalami kerusakan', costGB: 12, rewardGB: 0, pointChange: 0, description: 'Perbaikan infrastruktur utama (-12 GB)' },
+      { id: 'B', text: 'Kembangkan jalur transportasi alternatif untuk meningkatkan konektivitas antar wilayah', costGB: 8, rewardGB: 0, pointChange: 0, description: 'Pembangunan jalur transportasi alternatif (-8 GB)' },
+      { id: 'C', text: 'Jalin kerja sama antar wilayah untuk memanfaatkan jaringan transportasi bersama', costGB: 0, rewardGB: 0, pointChange: -4, description: 'Akses transportasi wilayah lain melalui kesepakatan (-4 VP)' }
+    ],
+    declineOption: {
+      text: 'Tidak memilih penanganan krisis infrastruktur jalan & jembatan',
+      costGB: 0,
+      rewardGB: 0,
+      pointChange: -8,
+      description: 'Kehilangan 8 Point akibat terputusnya akses logistik'
+    },
+    isUsed: false,
+    isReusable: false,
+  },
+  {
+    id: 'crisis-11',
+    code: 'CRS-11',
+    title: 'Krisis Infrastruktur (Bencana Banjir)',
+    description: 'Curah hujan tinggi serta penebangan pohon menyebabkan banjir yang merusak fasilitas umum dan mengganggu aktivitas masyarakat. Tindakan penanggulangan banjir apa yang akan Anda ambil?',
+    image: '/game-assets/crisis/crisis (11).png',
+    options: [
+      { id: 'A', text: 'Laksanakan program tanggap darurat untuk memenuhi kebutuhan masyarakat terdampak', costGB: 12, rewardGB: 0, pointChange: 0, description: 'Program bantuan tanggap darurat (-12 GB)' },
+      { id: 'B', text: 'Laksanakan pemulihan dan pembenahan sistem saluran air untuk menjaga kelancaran distribusi air', costGB: 8, rewardGB: 0, pointChange: 0, description: 'Perbaikan saluran & drainase air (-8 GB)' },
+      { id: 'C', text: 'Kembangkan sistem pengelolaan dan pengendalian banjir untuk meningkatkan perlindungan wilayah', costGB: 0, rewardGB: 0, pointChange: -4, description: 'Pembangunan sistem pengendalian banjir (-4 VP)' }
+    ],
+    declineOption: {
+      text: 'Tidak memilih penanganan krisis banjir',
+      costGB: 0,
+      rewardGB: 0,
+      pointChange: -8,
+      description: 'Kehilangan 8 Point akibat kerusakan dampak banjir'
+    },
+    isUsed: false,
+    isReusable: false,
+  },
+  {
+    id: 'crisis-12',
+    code: 'CRS-12',
+    title: 'Krisis Lingkungan (Kebakaran Hutan)',
+    description: 'Kebakaran meluas di kawasan hutan dan menyebabkan kerusakan lingkungan serta gangguan kualitas udara. Upaya pemulihan lingkungan apa yang akan Anda jalankan untuk menghentikan kebakaran hutan?',
+    image: '/game-assets/crisis/crisis (12).png',
+    options: [
+      { id: 'A', text: 'Laksanakan program rehabilitasi dan konservasi kawasan hutan untuk menjaga kelestarian lingkungan', costGB: 12, rewardGB: 0, pointChange: 0, description: 'Pemulihan dan perlindungan kawasan hutan (-12 GB)' },
+      { id: 'B', text: 'Perkuat upaya penanggulangan kebakaran melalui perluasan operasi pemadaman di wilayah terdampak', costGB: 8, rewardGB: 0, pointChange: 0, description: 'Perluasan operasi pemadaman (-8 GB)' },
+      { id: 'C', text: 'Fasilitasi kebutuhan operasional dalam mendukung penanganan kebakaran di wilayah terdampak', costGB: 0, rewardGB: 0, pointChange: -4, description: 'Bantuan operasional pemadaman (-4 VP)' }
+    ],
+    declineOption: {
+      text: 'Tidak memilih penanganan krisis kebakaran hutan',
+      costGB: 0,
+      rewardGB: 0,
+      pointChange: -8,
+      description: 'Kehilangan 8 Point akibat meluasnya kebakaran hutan'
+    },
+    isUsed: false,
+    isReusable: false,
+  },
+  {
+    id: 'crisis-13',
+    code: 'CRS-13',
+    title: 'Krisis Sosial (Kesenjangan Kesejahteraan)',
+    description: 'Perbedaan tingkat kesejahteraan masyarakat semakin besar akibat akses ekonomi dan kesempatan kerja yang tidak merata. Kebijakan sosial apa yang akan Anda pilih untuk mengurangi kesenjangan warga?',
+    image: '/game-assets/crisis/crisis (13).png',
+    options: [
+      { id: 'A', text: 'Salurkan dukungan pemenuhan kebutuhan pokok bagi masyarakat di wilayah terdampak', costGB: 12, rewardGB: 0, pointChange: 0, description: 'Bantuan kebutuhan dasar masyarakat (-12 GB)' },
+      { id: 'B', text: 'Kembangkan inisiatif pemberdayaan masyarakat untuk meningkatkan kemandirian dan kesejahteraan warga', costGB: 8, rewardGB: 0, pointChange: 0, description: 'Program pemberdayaan masyarakat (-8 GB)' },
+      { id: 'C', text: 'Bangun pusat pengembangan kompetensi dan keterampilan tenaga kerja', costGB: 0, rewardGB: 0, pointChange: -4, description: 'Pusat pelatihan dan kesempatan kerja (-4 VP)' }
+    ],
+    declineOption: {
+      text: 'Tidak memilih penanganan krisis kesenjangan sosial',
+      costGB: 0,
+      rewardGB: 0,
+      pointChange: -8,
+      description: 'Kehilangan 8 Point akibat melebarnya kesenjangan sosial'
+    },
+    isUsed: false,
+    isReusable: false,
+  },
+  {
+    id: 'crisis-14',
+    code: 'CRS-14',
+    title: 'Krisis Lingkungan (Pencemaran Industri)',
+    description: 'Pencemaran lingkungan akibat aktivitas industri menyebabkan kerusakan ekosistem dan mengancam kehidupan masyarakat. Kebijakan lingkungan apa yang akan Anda terapkan terhadap pencemaran industri ini?',
+    image: '/game-assets/crisis/crisis (14).png',
+    options: [
+      { id: 'A', text: 'Laksanakan program rehabilitasi lingkungan untuk memulihkan kondisi ekosistem wilayah terdampak', costGB: 12, rewardGB: 0, pointChange: 0, description: 'Program pemulihan ekosistem lingkungan (-12 GB)' },
+      { id: 'B', text: 'Terapkan kebijakan penyesuaian operasional industri untuk mendukung proses pemulihan lingkungan', costGB: 8, rewardGB: 0, pointChange: 0, description: 'Penghentian sementara aktivitas industri (-8 GB)' },
+      { id: 'C', text: 'Bangun kemitraan konservasi untuk memperkuat perlindungan dan pelestarian ekosistem lingkungan', costGB: 0, rewardGB: 0, pointChange: -4, description: 'Kerja sama konservasi lingkungan (-4 VP)' }
+    ],
+    declineOption: {
+      text: 'Tidak memilih penanganan krisis pencemaran lingkungan',
+      costGB: 0,
+      rewardGB: 0,
+      pointChange: -8,
+      description: 'Kehilangan 8 Point akibat kerusakan ekosistem'
+    },
+    isUsed: false,
+    isReusable: false,
+  },
+  {
+    id: 'crisis-15',
+    code: 'CRS-15',
+    title: 'Krisis Sosial (Perlindungan Anak)',
+    description: 'Semakin banyak anak yang membutuhkan bantuan dan perlindungan karena kurangnya dukungan keluarga serta fasilitas pendampingan. Langkah sosial apa yang akan Anda ambil untuk melindungi anak-anak terdampak?',
+    image: '/game-assets/crisis/crisis (15).png',
+    options: [
+      { id: 'A', text: 'Fasilitasi pemenuhan kebutuhan pokok bagi masyarakat yang membutuhkan', costGB: 12, rewardGB: 0, pointChange: 0, description: 'Bantuan kebutuhan dasar (-12 GB)' },
+      { id: 'B', text: 'Tingkatkan kapasitas dan kualitas layanan perlindungan anak melalui penguatan fasilitas pendukung', costGB: 8, rewardGB: 0, pointChange: 0, description: 'Penguatan pusat perlindungan anak (-8 GB)' },
+      { id: 'C', text: 'Laksanakan program pembinaan dan pendampingan secara berkelanjutan', costGB: 0, rewardGB: 0, pointChange: -4, description: 'Program pendampingan jangka panjang (-4 VP)' }
+    ],
+    declineOption: {
+      text: 'Tidak memilih penanganan krisis perlindungan anak',
+      costGB: 0,
+      rewardGB: 0,
+      pointChange: -8,
+      description: 'Kehilangan 8 Point akibat terabaikannya perlindungan anak'
+    },
+    isUsed: false,
+    isReusable: false,
+  },
+  {
+    id: 'crisis-16',
+    code: 'CRS-16',
+    title: 'Krisis Infrastruktur (Kepadatan Penduduk)',
+    description: 'Jumlah penduduk meningkat pesat sehingga beberapa wilayah mengalami kepadatan dan kekurangan fasilitas umum. Kebijakan pembangunan apa yang akan Anda pilih untuk mengatasi kekurangan fasilitas tersebut?',
+    image: '/game-assets/crisis/crisis (16).png',
+    options: [
+      { id: 'A', text: 'Tingkatkan kelancaran distribusi material untuk kebutuhan proyek', costGB: 12, rewardGB: 0, pointChange: 0, description: 'Percepatan pengadaan material proyek (-12 GB)' },
+      { id: 'B', text: 'Tingkatkan jumlah tenaga kerja untuk mendukung kelancaran kegiatan pembangunan', costGB: 8, rewardGB: 0, pointChange: 0, description: 'Penambahan tenaga pelaksana pembangunan (-8 GB)' },
+      { id: 'C', text: 'Laksanakan percepatan proyek pembangunan di berbagai sektor strategis', costGB: 0, rewardGB: 0, pointChange: -4, description: 'Percepatan pembangunan menyeluruh (-4 VP)' }
+    ],
+    declineOption: {
+      text: 'Tidak memilih penanganan krisis fasilitas umum',
+      costGB: 0,
+      rewardGB: 0,
+      pointChange: -8,
+      description: 'Kehilangan 8 Point akibat kelebihan beban fasilitas umum'
+    },
+    isUsed: false,
+    isReusable: false,
+  },
+  {
+    id: 'crisis-17',
+    code: 'CRS-17',
+    title: 'Krisis Air Bersih',
+    description: 'Kekeringan berkepanjangan menyebabkan persediaan air bersih menipis dan mengganggu kebutuhan rumah tangga serta industri. Tindakan apa yang akan Anda lakukan untuk menjamin pasokan air bersih?',
+    image: '/game-assets/crisis/crisis (17).png',
+    options: [
+      { id: 'A', text: 'Kembangkan fasilitas pengolahan air guna meningkatkan kualitas dan ketersediaan air bersih bagi masyarakat', costGB: 12, rewardGB: 0, pointChange: 0, description: 'Pembangunan fasilitas pengolahan air (-12 GB)' },
+      { id: 'B', text: 'Distribusikan air bersih untuk meningkatkan akses masyarakat terhadap kebutuhan air sehari-hari', costGB: 8, rewardGB: 0, pointChange: 0, description: 'Distribusi air bersih darurat (-8 GB)' },
+      { id: 'C', text: 'Datangkan pasokan air dari wilayah lain untuk memenuhi kebutuhan masyarakat', costGB: 0, rewardGB: 0, pointChange: -4, description: 'Impor pasokan air dari wilayah lain (-4 VP)' }
+    ],
+    declineOption: {
+      text: 'Tidak memilih penanganan krisis air bersih',
+      costGB: 0,
+      rewardGB: 0,
+      pointChange: -8,
+      description: 'Kehilangan 8 Point akibat krisis air bersih'
+    },
+    isUsed: false,
+    isReusable: false,
+  },
+  {
+    id: 'crisis-18',
+    code: 'CRS-18',
+    title: 'Krisis Separatisme',
+    description: 'Munculnya gerakan pemisahan wilayah memicu ketegangan politik dan mengancam persatuan pemerintahan. Kebijakan kenegaraan apa yang akan Anda tempuh untuk menjaga keutuhan wilayah?',
+    image: '/game-assets/crisis/crisis (18).png',
+    options: [
+      { id: 'A', text: 'Laksanakan program pembangunan untuk meningkatkan kemajuan dan kesejahteraan daerah', costGB: 12, rewardGB: 0, pointChange: 0, description: 'Program pembangunan daerah (-12 GB)' },
+      { id: 'B', text: 'Selenggarakan dialog dan negosiasi politik untuk memperkuat hubungan antarkelompok', costGB: 8, rewardGB: 0, pointChange: 0, description: 'Dialog dan negosiasi politik (-8 GB)' },
+      { id: 'C', text: 'Berikan kewenangan khusus kepada daerah untuk mengatur kebijakan pemerintahannya sendiri', costGB: 0, rewardGB: 0, pointChange: -4, description: 'Pemberian otonomi khusus daerah (-4 VP)' }
+    ],
+    declineOption: {
+      text: 'Tidak memilih penanganan krisis separatisme',
+      costGB: 0,
+      rewardGB: 0,
+      pointChange: -8,
+      description: 'Kehilangan 8 Point akibat ketegangan separatisme'
+    },
+    isUsed: false,
+    isReusable: false,
+  },
+  {
+    id: 'crisis-19',
+    code: 'CRS-19',
+    title: 'Krisis Teknologi (Serangan Siber)',
+    description: 'Serangan siber melumpuhkan jaringan pemerintahan dan mengancam keamanan data serta layanan publik. Langkah pemulihan digital apa yang akan Anda pilih untuk mengamankan sistem negara?',
+    image: '/game-assets/crisis/crisis (19).png',
+    options: [
+      { id: 'A', text: 'Pulihkan sistem digital untuk meningkatkan keamanan dan kelancaran layanan pemerintahan', costGB: 12, rewardGB: 0, pointChange: 0, description: 'Pemulihan sistem digital pemerintahan (-12 GB)' },
+      { id: 'B', text: 'Perkuat keamanan jaringan untuk melindungi sistem digital dari berbagai ancaman', costGB: 8, rewardGB: 0, pointChange: 0, description: 'Penguatan keamanan jaringan siber (-8 GB)' },
+      { id: 'C', text: 'Terapkan sistem cadangan untuk menjaga keberlangsungan layanan dan keamanan data', costGB: 0, rewardGB: 0, pointChange: -4, description: 'Aktivasi sistem cadangan darurat (-4 VP)' }
+    ],
+    declineOption: {
+      text: 'Tidak memilih penanganan krisis serangan siber',
+      costGB: 0,
+      rewardGB: 0,
+      pointChange: -8,
+      description: 'Kehilangan 8 Point akibat lumpuhnya sistem digital'
+    },
+    isUsed: false,
+    isReusable: false,
+  },
+  {
+    id: 'crisis-20',
+    code: 'CRS-20',
+    title: 'Krisis Kesehatan (Keamanan Pangan)',
+    description: 'Sejumlah masyarakat mengalami keracunan setelah mengonsumsi makanan yang terkontaminasi, sehingga membutuhkan penanganan medis dan pemeriksaan keamanan pangan. Tindakan darurat apa yang akan Anda lakukan?',
+    image: '/game-assets/crisis/crisis (20).png',
+    options: [
+      { id: 'A', text: 'Sediakan bantuan medis untuk mempercepat pemulihan dan menjaga keselamatan para korban', costGB: 12, rewardGB: 0, pointChange: 0, description: 'Bantuan medis darurat bagi korban (-12 GB)' },
+      { id: 'B', text: 'Perketat pemeriksaan dan pengawasan kualitas makanan untuk menjamin keamanan konsumsi masyarakat', costGB: 8, rewardGB: 0, pointChange: 0, description: 'Pengawasan & inspeksi keamanan pangan (-8 GB)' },
+      { id: 'C', text: 'Tingkatkan layanan kesehatan darurat serta pengawasan keamanan pangan demi melindungi masyarakat', costGB: 0, rewardGB: 0, pointChange: -4, description: 'Layanan darurat & koordinasi lintas wilayah (-4 VP)' }
+    ],
+    declineOption: {
+      text: 'Tidak memilih penanganan krisis keracunan pangan',
+      costGB: 0,
+      rewardGB: 0,
+      pointChange: -8,
+      description: 'Kehilangan 8 Point akibat kelalaian keamanan pangan'
+    },
+    isUsed: false,
+    isReusable: false,
+  },
 ];
 
 // 15 Mission Cards
@@ -1340,14 +1629,14 @@ export const DEFAULT_OPPORTUNITY_CARDS: OpportunityCard[] = [
 export const DEFAULT_SETTINGS: GameSettings = {
   status: 'setup',
   gameTitle: 'POLITICAL TERRITORY: PREMIER CAMPAIGN',
-  economicIntervalSeconds: 300, // 5 minutes
-  timerRemainingSeconds: 300,
+  economicIntervalSeconds: ECONOMIC_INTERVAL_SECONDS,
+  timerRemainingSeconds: ECONOMIC_INTERVAL_SECONDS,
   isTimerRunning: false,
   currentRound: 1,
   currentTurn: 1,
   activePlayerId: 'red',
-  gameDurationMinutes: 30,
-  gameTimerRemainingSeconds: 30 * 60,
+  gameDurationMinutes: GAME_DURATION_MINUTES,
+  gameTimerRemainingSeconds: GAME_DURATION_SECONDS,
   gameTimerRunning: false,
   gameTimerEndsAt: null,
   gameTimerExpired: false,
@@ -1371,36 +1660,10 @@ export const DEFAULT_SETTINGS: GameSettings = {
     mission: true,
     opportunity: true,
   },
-  defaultStartingGB: {
-    2: 25,
-    3: 20,
-    4: 15,
-  },
   boardMapImage: '/game-assets/map',
   policyBackImage: '/game-assets/policy-back',
   eventBackImage: '/game-assets/event-back',
   soundEnabled: true,
 };
 
-export const INITIAL_PLAYERS: Player[] = [
-  {
-    id: 'red',
-    name: 'Player 1',
-    color: 'red',
-    budget: 20,
-    victoryPoints: 0,
-    territoryIds: [],
-    activeOpportunities: [],
-    activeMissions: [],
-  },
-  {
-    id: 'blue',
-    name: 'Player 2',
-    color: 'blue',
-    budget: 20,
-    victoryPoints: 0,
-    territoryIds: [],
-    activeOpportunities: [],
-    activeMissions: [],
-  },
-];
+export const INITIAL_PLAYERS: Player[] = createPlayersForCount(MIN_PLAYERS);

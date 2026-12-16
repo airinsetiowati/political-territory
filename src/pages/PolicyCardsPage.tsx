@@ -1,6 +1,5 @@
 import React, { useState } from 'react';
 import { 
-  Flag, 
   Search, 
   RotateCw, 
   QrCode,
@@ -15,8 +14,8 @@ export const PolicyCardsPage: React.FC = () => {
     policyCards, 
     territories, 
     players, 
-    settings, 
-    openModal 
+    settings,
+    openModal
   } = useGame();
 
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
@@ -227,18 +226,6 @@ export const PolicyCardsPage: React.FC = () => {
                   </span>
                 </div>
 
-                {/* Action button: Quick Claim */}
-                {!c.isUsed && (
-                  <button
-                    onClick={() => {
-                      openModal('QUICK_CARD_ENTRY');
-                    }}
-                    className="w-full py-2.5 rounded-xl bg-[#F8F5EC] hover:bg-[#253451] hover:text-white text-[#253451] font-extrabold text-xs uppercase tracking-wider transition border border-[#EAE9E3] flex items-center justify-center gap-1.5 shadow-xs game-press"
-                  >
-                    <Flag className="w-3.5 h-3.5 text-[#F4CE70]" />
-                    <span>Klaim dengan Kartu Ini</span>
-                  </button>
-                )}
               </div>
             </div>
           );

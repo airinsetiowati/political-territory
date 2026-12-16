@@ -47,7 +47,10 @@ function gameAssetsPlugin(): Plugin {
         else if (subPath.startsWith('policy/')) {
           filePath = path.resolve('policy card', subPath.replace('policy/', ''));
         } else if (subPath.startsWith('crisis/')) {
-          filePath = path.resolve('event/crisis', subPath.replace('crisis/', ''));
+          const crisisFile = subPath.replace('crisis/', '');
+          const upCrisisPath = path.resolve('event/up crisis', crisisFile);
+          const legacyCrisisPath = path.resolve('event/crisis', crisisFile);
+          filePath = fs.existsSync(upCrisisPath) ? upCrisisPath : legacyCrisisPath;
         } else if (subPath.startsWith('mission/')) {
           const reqFile = subPath.replace('mission/', '');
           filePath = path.resolve('event/mission', reqFile);
@@ -144,6 +147,7 @@ function gameAssetsPlugin(): Plugin {
           }
           copyRecursive(path.resolve('policy card'), path.join(distAssetsDir, 'policy'));
           copyRecursive(path.resolve('event/crisis'), path.join(distAssetsDir, 'crisis'));
+          copyRecursive(path.resolve('event/up crisis'), path.join(distAssetsDir, 'crisis'));
           copyRecursive(path.resolve('event/mission'), path.join(distAssetsDir, 'mission'));
           copyRecursive(path.resolve('event/opportunity'), path.join(distAssetsDir, 'opportunity'));
         }

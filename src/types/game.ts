@@ -107,6 +107,22 @@ export interface CrisisOption {
   description: string;
 }
 
+export interface CrisisResolutionResult {
+  playerId: string;
+  playerName: string;
+  optionId: 'A' | 'B' | 'C' | 'DECLINE';
+  choiceLabel: string;
+  effectDescription: string;
+  costGB: number;
+  rewardGB: number;
+  netGB: number;
+  pointChange: number;
+  previousGB: number;
+  newGB: number;
+  previousVP: number;
+  newVP: number;
+}
+
 export interface CrisisCard {
   id: string;
   code: string; // e.g. CRS-01
@@ -243,7 +259,7 @@ export interface GameLog {
 export interface GameSettings {
   status: 'setup' | 'active' | 'paused' | 'ended';
   gameTitle?: string;
-  economicIntervalSeconds: number; // e.g., 300 for 5m
+  economicIntervalSeconds: number; // fixed at 180 (3 minutes)
   timerRemainingSeconds: number;
   isTimerRunning: boolean;
   currentRound: number;
@@ -252,8 +268,8 @@ export interface GameSettings {
   diceState?: DiceState; // Dice system state
   turnLimit: number; // 0 for unlimited
   startingVP?: number;
-  // Match duration timer (configured before the match starts)
-  gameDurationMinutes: number; // minimum 10 minutes
+  // Match duration timer (Fast = 45 minutes, Slow = 60 minutes)
+  gameDurationMinutes: number;
   gameTimerRemainingSeconds: number;
   gameTimerRunning: boolean;
   gameTimerEndsAt?: number | null; // absolute epoch ms, shared by all clients
@@ -264,7 +280,6 @@ export interface GameSettings {
     mission: boolean;
     opportunity: boolean;
   };
-  defaultStartingGB: Record<number, number>; // 2: 25, 3: 20, 4: 15
   boardMapImage: string;
   policyBackImage: string;
   eventBackImage: string;

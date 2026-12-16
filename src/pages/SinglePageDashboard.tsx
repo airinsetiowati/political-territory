@@ -31,19 +31,17 @@ export const SinglePageDashboard: React.FC = () => {
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
 
           {/* SISI KIRI: PEMAIN, EKONOMI & EVENT CARD CENTER */}
-          <div className="lg:col-span-5 w-full flex flex-col gap-3.5 min-w-0">
+          <div className="lg:col-span-5 w-full flex flex-col gap-3.5 min-w-0 lg:justify-between">
             <PlayerOverviewSection />
             <EconomicTimerSection />
             <EventCardCenter activeTab={eventTab} onTabChange={setEventTab} />
           </div>
 
           {/* SISI KANAN / UTAMA: MAP WILAYAH, SISTEM DADU & RIWAYAT PERMAINAN */}
-          <div className="lg:col-span-7 w-full lg:relative min-w-0">
-            <div className="w-full flex flex-col gap-3.5 lg:absolute lg:inset-0 lg:min-h-0">
-              <div className="flex flex-col gap-3.5 shrink-0">
-                <MapBoardSection />
-                <DiceSection />
-              </div>
+          <div className="lg:col-span-7 w-full min-w-0 lg:flex lg:flex-col">
+            <div className="w-full flex flex-col gap-3.5 lg:flex-1 lg:min-h-0">
+              <MapBoardSection />
+              <DiceSection />
               <GameHistorySection />
             </div>
           </div>

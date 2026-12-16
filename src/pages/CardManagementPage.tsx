@@ -15,6 +15,7 @@ import {
 import { useGame } from '../context/GameContext';
 import { TerritoryCategory } from '../types/game';
 import { formatEconomicInterval } from '../utils/incomeFormat';
+import { getCardAsset, EVENT_CARD_BACK } from '../utils/cardAssets';
 
 export const CardManagementPage: React.FC = () => {
   const { 
@@ -340,12 +341,12 @@ export const CardManagementPage: React.FC = () => {
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-3">
                     <img
-                      src={card.image}
+                      src={getCardAsset(card.image, EVENT_CARD_BACK)}
                       alt={card.title}
-                      onClick={() => setPreviewImage({ title: card.title, url: card.image })}
+                      onClick={() => setPreviewImage({ title: card.title, url: getCardAsset(card.image, EVENT_CARD_BACK) })}
                       className="w-10 h-14 object-contain rounded bg-[#F8F5EC] border border-[#EAE9E3] cursor-pointer shrink-0"
                       onError={(e) => {
-                        (e.target as HTMLImageElement).src = '/game-assets/event-back';
+                        (e.target as HTMLImageElement).src = EVENT_CARD_BACK;
                       }}
                     />
                     <div>
@@ -442,12 +443,12 @@ export const CardManagementPage: React.FC = () => {
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-3">
                     <img
-                      src={card.image}
+                      src={getCardAsset(card.image, EVENT_CARD_BACK)}
                       alt={card.title}
-                      onClick={() => setPreviewImage({ title: card.title, url: card.image })}
+                      onClick={() => setPreviewImage({ title: card.title, url: getCardAsset(card.image, EVENT_CARD_BACK) })}
                       className="w-10 h-14 object-contain rounded bg-[#F8F5EC] border border-[#EAE9E3] cursor-pointer shrink-0"
                       onError={(e) => {
-                        (e.target as HTMLImageElement).src = '/game-assets/event-back';
+                        (e.target as HTMLImageElement).src = EVENT_CARD_BACK;
                       }}
                     />
                     <div>
@@ -523,12 +524,12 @@ export const CardManagementPage: React.FC = () => {
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-3">
                     <img
-                      src={card.image}
+                      src={getCardAsset(card.image, EVENT_CARD_BACK)}
                       alt={card.title}
-                      onClick={() => setPreviewImage({ title: card.title, url: card.image })}
+                      onClick={() => setPreviewImage({ title: card.title, url: getCardAsset(card.image, EVENT_CARD_BACK) })}
                       className="w-10 h-14 object-contain rounded bg-[#F8F5EC] border border-[#EAE9E3] cursor-pointer shrink-0"
                       onError={(e) => {
-                        (e.target as HTMLImageElement).src = '/game-assets/event-back';
+                        (e.target as HTMLImageElement).src = EVENT_CARD_BACK;
                       }}
                     />
                     <div>
