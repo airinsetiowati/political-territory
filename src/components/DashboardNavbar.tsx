@@ -14,7 +14,7 @@ import {
 import { useGame } from '../context/GameContext';
 import { PlayerLogo } from './PlayerLogo';
 import { BRAND_LOGO } from '../utils/brandAssets';
-import { GAME_DURATION_MINUTES } from '../data/gameConfig';
+import { GAME_DURATION_MINUTES, getGameDurationModeInfo } from '../data/gameConfig';
 
 interface NavItem {
   id: string;
@@ -150,22 +150,33 @@ export const DashboardNavbar: React.FC = () => {
       : 'Pilih langsung pemain yang aktif jika diperlukan';
 
   const gameDurationMinutes = settings.gameDurationMinutes || GAME_DURATION_MINUTES;
+  const gameDurationModeInfo = getGameDurationModeInfo(gameDurationMinutes);
   const gameRemainingSeconds = Math.max(
     0,
-    settings.gameTimerRemainingSeconds ?? gameDurationMinutes * 60
+    settings.gameTimerRemainingSeconds ?? gameDurationModeInfo.minutes * 60
   );
   const gameTimerMinutes = Math.floor(gameRemainingSeconds / 60);
   const gameTimerSeconds = gameRemainingSeconds % 60;
   const formattedGameTimer = `${String(gameTimerMinutes).padStart(2, '0')}:${String(gameTimerSeconds).padStart(2, '0')}`;
   const gameTimerRunning = settings.status === 'active' && Boolean(settings.gameTimerRunning);
-  const gameTimerExpired = Boolean(settings.gameTimerExpired) || gameRemainingSeconds <= 0;
+  const gameTimerExpired = Boolean(settings.gameTimerExpired) || (settings.status !== 'setup' && gameRemainingSeconds <= 0);
   const gameTimerUrgent = gameTimerRunning && gameRemainingSeconds <= 300;
 
   const isEnded = settings.status === 'ended';
 
+  const handleOpenResults = () => {
+    if (!isEnded && !gameTimerExpired) return;
+    openModal(settings.gameTimerExpired ? 'GAME_TIME_UP' : 'END_GAME', { reason: settings.gameTimerExpired ? 'time_up' : 'manual' });
+  };
+
   const renderMatchTimer = (compact = false, desktopAdaptive = false) => (
-    <div
-      className={`flex items-center gap-1.5 rounded-xl border shadow-2xs shrink-0 whitespace-nowrap ${
+    <button
+      type="button"
+      onClick={handleOpenResults}
+      disabled={!isEnded && !gameTimerExpired}
+      className={`flex items-center gap-1.5 rounded-xl border shadow-2xs shrink-0 whitespace-nowrap text-left transition ${
+        isEnded || gameTimerExpired ? 'cursor-pointer hover:brightness-95' : 'cursor-default'
+      } ${
         compact ? 'px-2 py-1' : 'px-2 xl:px-2.5 py-1'
       } ${
         gameTimerExpired
@@ -174,7 +185,11 @@ export const DashboardNavbar: React.FC = () => {
             ? 'bg-amber-50 border-amber-300 text-amber-900'
             : 'bg-[#F8F5EC] border-[#EAE9E3] text-[#253451]'
       }`}
-      title={`Durasi pertandingan: ${gameDurationMinutes} menit. Timer berjalan otomatis dan tersinkronisasi.`}
+      title={
+        isEnded || gameTimerExpired
+          ? `${gameDurationModeInfo.label} — Waktu selesai. Klik untuk melihat hasil akhir.`
+          : `${gameDurationModeInfo.label}. Timer berjalan otomatis dan tersinkronisasi.`
+      }
     >
       <Clock className={`w-3.5 h-3.5 shrink-0 ${gameTimerUrgent ? 'animate-pulse' : ''}`} />
       <div className="leading-none">
@@ -217,7 +232,7 @@ export const DashboardNavbar: React.FC = () => {
           gameTimerExpired ? 'bg-red-500' : gameTimerRunning ? 'bg-emerald-500 animate-pulse' : 'bg-amber-400'
         }`}
       />
-    </div>
+    </button>
   );
 
   const renderLiveBadge = () => (

@@ -18,10 +18,11 @@ import {
   MAX_PLAYERS,
   MIN_PLAYERS,
   PLAYER_COLORS,
+  GAME_DURATION_MODES,
+  GameDurationMinutes,
   clampPlayerCount,
   clampGameDurationMinutes,
-  FAST_GAME_DURATION_MINUTES,
-  SLOW_GAME_DURATION_MINUTES,
+  getGameDurationModeInfo,
 } from '../data/gameConfig';
 
 interface SetupPageProps {
@@ -79,21 +80,6 @@ const PAWN_COLORS: PawnColorDef[] = [
 
 const PLAYER_COUNT_OPTIONS = [2, 3, 4] as const;
 
-const DURATION_OPTIONS = [
-  {
-    minutes: FAST_GAME_DURATION_MINUTES as 45 | 60,
-    title: 'Fast Game',
-    subtitle: 'Mode cepat dan kompetitif',
-    badge: '45:00',
-  },
-  {
-    minutes: SLOW_GAME_DURATION_MINUTES as 45 | 60,
-    title: 'Slow Game',
-    subtitle: 'Mode lebih panjang dan strategis',
-    badge: '60:00',
-  },
-] as const;
-
 /** SVG Board Game Pawn Icon */
 const PawnIcon: React.FC<{ color: PlayerColor; className?: string }> = ({
   color,
@@ -128,6 +114,7 @@ export const SetupPage: React.FC<SetupPageProps> = ({ onStartGame }) => {
 
   const selectedCount = clampPlayerCount(players.length);
   const selectedDuration = clampGameDurationMinutes(settings.gameDurationMinutes);
+  const selectedDurationMode = getGameDurationModeInfo(selectedDuration);
   const [nameDrafts, setNameDrafts] = React.useState<Record<string, string>>({});
 
   useEffect(() => {
@@ -137,7 +124,7 @@ export const SetupPage: React.FC<SetupPageProps> = ({ onStartGame }) => {
   }, [players.length, selectedCount, setPlayerCount]);
 
   useEffect(() => {
-    // Keep setup preview in sync with allowed mode (45/60) only.
+    // Keep setup preview in sync with allowed modes (30/45/60) only.
     if (settings.gameDurationMinutes !== selectedDuration) {
       updateGameSettings({ gameDurationMinutes: selectedDuration });
     }
@@ -155,7 +142,7 @@ export const SetupPage: React.FC<SetupPageProps> = ({ onStartGame }) => {
   const isConfigurationValid =
     players.length >= MIN_PLAYERS &&
     players.length <= MAX_PLAYERS &&
-    (selectedDuration === FAST_GAME_DURATION_MINUTES || selectedDuration === SLOW_GAME_DURATION_MINUTES);
+    GAME_DURATION_MODES.some(mode => mode.minutes === selectedDuration);
 
   const handleSelectCount = (count: number) => {
     if (count === players.length) {
@@ -180,7 +167,7 @@ export const SetupPage: React.FC<SetupPageProps> = ({ onStartGame }) => {
     }
   };
 
-  const handleSelectDuration = (minutes: 45 | 60) => {
+  const handleSelectDuration = (minutes: GameDurationMinutes) => {
     if (minutes === selectedDuration) {
       soundEffects.playClick();
       return;
@@ -441,12 +428,12 @@ export const SetupPage: React.FC<SetupPageProps> = ({ onStartGame }) => {
               </div>
             </div>
             <span className="px-3 py-1 rounded-full bg-[#F8F5EC] border border-[#EAE9E3] text-xs font-extrabold text-[#253451] self-start sm:self-auto">
-              {selectedDuration === FAST_GAME_DURATION_MINUTES ? 'Fast 45:00' : 'Slow 60:00'}
+              {selectedDurationMode.shortLabel}
             </span>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
-            {DURATION_OPTIONS.map(option => {
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
+            {GAME_DURATION_MODES.map(option => {
               const isSelected = selectedDuration === option.minutes;
               return (
                 <button
@@ -454,19 +441,24 @@ export const SetupPage: React.FC<SetupPageProps> = ({ onStartGame }) => {
                   type="button"
                   onClick={() => handleSelectDuration(option.minutes)}
                   aria-pressed={isSelected}
-                  className={`relative rounded-2xl p-4 sm:p-5 border-2 text-left transition-all duration-200 cursor-pointer ${
+                  className={`relative rounded-2xl p-4 sm:p-5 border-2 text-left transition-all duration-200 cursor-pointer flex flex-col justify-between gap-4 ${
                     isSelected
                       ? 'bg-[#253451] text-white border-[#253451] shadow-soft-md scale-[1.01]'
                       : 'bg-[#F8F5EC] text-[#253451] border-[#EAE9E3] hover:bg-white hover:border-[#253451]/40'
                   }`}
                 >
-                  <div className="flex items-start justify-between gap-3">
-                    <div>
+                  <div className="flex items-start justify-between gap-2.5">
+                    <div className="min-w-0">
                       <div className={`text-[10px] font-extrabold uppercase tracking-wider ${isSelected ? 'text-[#F4CE70]' : 'text-[#253451]/55'}`}>
                         Durasi Mode
                       </div>
-                      <div className="font-display font-black text-xl sm:text-2xl mt-0.5">{option.title}</div>
-                      <p className={`text-xs mt-1 font-medium ${isSelected ? 'text-white/75' : 'text-[#253451]/65'}`}>
+                      <div className="font-display font-black text-lg sm:text-xl mt-0.5 leading-tight">
+                        {option.name}
+                      </div>
+                      <div className={`text-xs font-extrabold mt-0.5 ${isSelected ? 'text-[#F4CE70]' : 'text-[#253451]/80'}`}>
+                        {option.minutes} Minutes
+                      </div>
+                      <p className={`text-xs mt-1.5 font-medium ${isSelected ? 'text-white/75' : 'text-[#253451]/65'}`}>
                         {option.subtitle}
                       </p>
                     </div>
@@ -481,14 +473,14 @@ export const SetupPage: React.FC<SetupPageProps> = ({ onStartGame }) => {
                     </div>
                   </div>
 
-                  <div className="mt-4 flex items-center justify-between gap-3">
-                    <div className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-xl border font-display font-black text-lg ${
+                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-current/10">
+                    <div className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl border font-display font-black text-base ${
                       isSelected ? 'bg-white/10 border-white/20 text-[#F4CE70]' : 'bg-white border-[#EAE9E3] text-[#253451]'
                     }`}>
                       <Clock3 className="w-4 h-4" />
                       <span>{option.badge}</span>
                     </div>
-                    <span className={`text-[10px] font-extrabold uppercase tracking-wider ${isSelected ? 'text-white/70' : 'text-[#253451]/45'}`}>
+                    <span className={`text-[10px] font-extrabold uppercase tracking-wider whitespace-nowrap ${isSelected ? 'text-white/70' : 'text-[#253451]/45'}`}>
                       {option.minutes} Menit
                     </span>
                   </div>
@@ -505,7 +497,7 @@ export const SetupPage: React.FC<SetupPageProps> = ({ onStartGame }) => {
               Siap Memasuki Arena Politik?
             </h3>
             <p className="text-xs sm:text-sm text-[#253451]/70 leading-relaxed font-medium">
-              {selectedCount} pemain • Mode {selectedDuration === FAST_GAME_DURATION_MINUTES ? 'Fast 45 menit' : 'Slow 60 menit'} • Ekonomi tiap 3 menit.
+              {selectedCount} pemain • {selectedDurationMode.label} • Ekonomi tiap 3 menit.
             </p>
           </div>
 
@@ -516,7 +508,7 @@ export const SetupPage: React.FC<SetupPageProps> = ({ onStartGame }) => {
             </div>
             <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-[#5FA8D3]/10 border border-[#5FA8D3]/25 text-xs font-black text-[#2f6f96]">
               <Clock3 className="w-4 h-4 text-[#5FA8D3]" />
-              <span>{selectedDuration === FAST_GAME_DURATION_MINUTES ? 'Fast 45:00' : 'Slow 60:00'}</span>
+              <span>{selectedDurationMode.label}</span>
             </div>
           </div>
 

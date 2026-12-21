@@ -268,7 +268,7 @@ export interface GameSettings {
   diceState?: DiceState; // Dice system state
   turnLimit: number; // 0 for unlimited
   startingVP?: number;
-  // Match duration timer (Fast = 45 minutes, Slow = 60 minutes)
+  // Match duration timer (Fast Mode = 30 min, Normal Mode = 45 min, Long Mode = 60 min)
   gameDurationMinutes: number;
   gameTimerRemainingSeconds: number;
   gameTimerRunning: boolean;

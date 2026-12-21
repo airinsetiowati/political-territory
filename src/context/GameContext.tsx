@@ -31,13 +31,12 @@ import {
 } from '../data/defaultGameData';
 import {
   ECONOMIC_INTERVAL_SECONDS,
-  GAME_DURATION_MINUTES,
-  GAME_DURATION_SECONDS,
   STARTING_GB,
   MIN_PLAYERS,
   clampPlayerCount,
   clampGameDurationMinutes,
   getGameDurationSeconds,
+  getGameDurationModeInfo,
   createPlayersForCount,
   normalizePlayersForCount,
 } from '../data/gameConfig';
@@ -689,50 +688,115 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
   // Match timer helpers (absolute end time keeps every client in sync)
   const gameTimerExpireRef = useRef<() => void>(() => {});
   const gameTimeUpModalShownRef = useRef(false);
+  const isExpiringRef = useRef(false);
+
+  const isMatchTimeExpired = (s: GameSettings): boolean =>
+    Boolean(s.gameTimerExpired) ||
+    (s.status === 'active' && Boolean(s.gameTimerEndsAt) && Date.now() >= (s.gameTimerEndsAt as number));
+
+  const isMatchEndedOrExpired = (s: GameSettings): boolean =>
+    s.status === 'ended' || isMatchTimeExpired(s);
 
   const expireGameTime = () => {
-    const current = settingsRef.current;
-    if (current.status === 'ended' && current.gameTimerExpired) return;
+    if (isExpiringRef.current) return;
+    const current = getLocalState<GameSettings>('pt_settings', settingsRef.current) || settingsRef.current;
+    if (current.status === 'setup' || current.status === 'ended') return;
 
-    if (economicTimeoutRef.current !== null) {
-      window.clearTimeout(economicTimeoutRef.current);
-      economicTimeoutRef.current = null;
-    }
-    isDistributingRef.current = false;
-
-    const endedSettings: GameSettings = {
-      ...current,
-      status: 'ended',
-      isTimerRunning: false,
-      gameTimerRunning: false,
-      gameTimerRemainingSeconds: 0,
-      gameTimerEndsAt: null,
-      gameTimerExpired: true,
-    };
-
-    const timeUpLog: GameLog = {
-      id: `log-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
-      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
-      round: current.currentRound,
-      type: 'game_control',
-      description: `Waktu permainan telah habis setelah ${current.gameDurationMinutes} menit. Pertandingan berakhir; seluruh data dan hasil permainan tetap tersimpan.`,
-    };
-
-    const updatedLogs = [timeUpLog, ...logsRef.current];
-    settingsRef.current = endedSettings;
-    logsRef.current = updatedLogs;
-    setSettingsState(endedSettings);
-    setLogsState(updatedLogs);
-    saveLocalState('pt_settings', endedSettings);
-    saveLocalState('pt_logs', updatedLogs);
-    broadcastGameEvent({
-      type: 'STATE_SYNC',
-      payload: {
-        settings: endedSettings,
-        logs: updatedLogs,
+    const expireLockKey = 'pt_match_expire_lock';
+    const expireKey = `${current.gameTimerEndsAt ?? current.gameDurationMinutes}:${current.currentRound}`;
+    try {
+      if (window.localStorage.getItem(expireLockKey) === expireKey) {
+        const syncedEnded: GameSettings = {
+          ...current,
+          status: 'ended',
+          isTimerRunning: false,
+          gameTimerRunning: false,
+          gameTimerRemainingSeconds: 0,
+          gameTimerEndsAt: null,
+          gameTimerExpired: true,
+        };
+        settingsRef.current = syncedEnded;
+        setSettingsState(syncedEnded);
+        return;
       }
-    });
-    soundEffects.playMissionComplete();
+      window.localStorage.setItem(expireLockKey, expireKey);
+    } catch {
+      // Fall back to in-memory guard if storage is unavailable
+    }
+
+    isExpiringRef.current = true;
+    try {
+      if (economicTimeoutRef.current !== null) {
+        window.clearTimeout(economicTimeoutRef.current);
+        economicTimeoutRef.current = null;
+      }
+      isDistributingRef.current = false;
+
+      const latestPlayers = getLocalState<Player[]>('pt_players', playersRef.current) || playersRef.current;
+      const latestTerritories = getLocalState<Territory[]>('pt_territories', territoriesRef.current) || territoriesRef.current;
+      const latestEconomy = getLocalState<EconomyConfig>('pt_economy', economyConfigRef.current) || economyConfigRef.current;
+      const latestLogs = getLocalState<GameLog[]>('pt_logs', logsRef.current) || logsRef.current;
+
+      // Single final score calculation when match time reaches 00:00
+      const finalStandings = latestPlayers
+        .map(player => {
+          const ownedTerrs = latestTerritories.filter(t => t.ownerId === player.id);
+          const territoryVP = ownedTerrs.reduce((sum, t) => {
+            const catConfig = latestEconomy[t.category];
+            const bonusVP = (t.activeBonuses || []).reduce((bSum, b) => bSum + (b.pointBonus || 0), 0);
+            return sum + (catConfig ? catConfig.basePoints : t.basePoints) + bonusVP;
+          }, 0);
+          return {
+            playerName: player.name,
+            totalVP: player.victoryPoints + territoryVP,
+          };
+        })
+        .sort((a, b) => b.totalVP - a.totalVP);
+
+      const topScore = finalStandings[0]?.totalVP ?? 0;
+      const topPlayers = finalStandings.filter(p => p.totalVP === topScore);
+      const standingsText = finalStandings.map(p => `${p.playerName}: ${p.totalVP} VP`).join(' | ');
+      const winnerText = topPlayers.length > 1
+        ? `Seri (${topPlayers.map(p => p.playerName).join(', ')} — ${topScore} VP)`
+        : `${topPlayers[0]?.playerName ?? '-'} (${topScore} VP)`;
+      const modeInfo = getGameDurationModeInfo(current.gameDurationMinutes);
+
+      const endedSettings: GameSettings = {
+        ...current,
+        status: 'ended',
+        isTimerRunning: false,
+        gameTimerRunning: false,
+        gameTimerRemainingSeconds: 0,
+        gameTimerEndsAt: null,
+        gameTimerExpired: true,
+      };
+
+      const timeUpLog: GameLog = {
+        id: `log-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
+        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
+        round: current.currentRound,
+        type: 'game_control',
+        description: `Waktu permainan habis (${modeInfo.label}). Pemenang: ${winnerText}. Skor akhir: ${standingsText}.`,
+      };
+
+      const updatedLogs = [timeUpLog, ...latestLogs];
+      settingsRef.current = endedSettings;
+      logsRef.current = updatedLogs;
+      setSettingsState(endedSettings);
+      setLogsState(updatedLogs);
+      saveLocalState('pt_settings', endedSettings);
+      saveLocalState('pt_logs', updatedLogs);
+      broadcastGameEvent({
+        type: 'STATE_SYNC',
+        payload: {
+          settings: endedSettings,
+          logs: updatedLogs,
+        }
+      });
+      soundEffects.playMissionComplete();
+    } finally {
+      isExpiringRef.current = false;
+    }
   };
 
   gameTimerExpireRef.current = expireGameTime;
@@ -1131,7 +1195,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setEconomyConfigState(resetEconomyConfig);
 
     // 7. Reset timers, turns, and activate. Economic interval is fixed (3 min).
-    // Match duration follows the selected setup mode (Fast 45 / Slow 60).
+    // Match duration follows the selected setup mode (Fast 30 / Normal 45 / Long 60).
     const currentSettings = settingsRef.current;
     const initialActivePlayerId = preparedPlayers[0]?.id || 'red';
     const matchStartTime = Date.now();
@@ -1139,6 +1203,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
       currentSettings.gameDurationMinutes ?? DEFAULT_SETTINGS.gameDurationMinutes
     );
     const selectedDurationSeconds = getGameDurationSeconds(selectedDurationMinutes);
+    const selectedModeInfo = getGameDurationModeInfo(selectedDurationMinutes);
     const nextSettings: GameSettings = {
       ...currentSettings,
       status: 'active',
@@ -1163,10 +1228,12 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
     isDistributingRef.current = false;
     isEconomicRoundInProgressRef.current = false;
+    isExpiringRef.current = false;
     gameTimeUpModalShownRef.current = false;
     setLatestIncomeSummary(null);
     try {
       window.localStorage.removeItem('pt_economic_cycle_lock');
+      window.localStorage.removeItem('pt_match_expire_lock');
     } catch {}
 
     // Reset dice state
@@ -1195,7 +1262,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
         timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
         round: 1,
         type: 'game_control',
-        description: `Pertandingan resmi dimulai dengan ${preparedPlayers.length} pemain (${preparedPlayers.map(p => `${p.name} [${p.color.toUpperCase()}: ${p.budget} GB]`).join(', ')}). Setiap pemain menerima ${STARTING_GB} GB, pendapatan setiap 3 menit, durasi ${selectedDurationMinutes} menit.`,
+        description: `Pertandingan resmi dimulai dengan ${preparedPlayers.length} pemain (${preparedPlayers.map(p => `${p.name} [${p.color.toUpperCase()}: ${p.budget} GB]`).join(', ')}). Setiap pemain menerima ${STARTING_GB} GB, pendapatan setiap 3 menit, ${selectedModeInfo.label}.`,
       }
     ];
     playersRef.current = preparedPlayers;
@@ -1419,6 +1486,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
     activeRollTokenRef.current = null;
     isDistributingRef.current = false;
     isEconomicRoundInProgressRef.current = false;
+    isExpiringRef.current = false;
     gameTimeUpModalShownRef.current = false;
     playersRef.current = resetPlayers;
     territoriesRef.current = resetTerritories;
@@ -1436,6 +1504,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setUndoHistory([]);
     try {
       window.localStorage.removeItem('pt_economic_cycle_lock');
+      window.localStorage.removeItem('pt_match_expire_lock');
     } catch {}
     closeModal();
 
@@ -1521,8 +1590,14 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const currentLogs = latestStorageLogs || logsRef.current;
     const currentDeviceId = devicePlayerIdRef.current;
 
+    if (isMatchTimeExpired(currentSettings)) {
+      if (currentSettings.status === 'active') expireGameTime();
+      return { success: false, message: 'Waktu permainan telah habis. Klaim wilayah tidak lagi dapat dilakukan.' };
+    }
     if (currentSettings.status !== 'active') {
-      return { success: false, message: 'Pertandingan belum aktif. Silakan mulai permainan terlebih dahulu.' };
+      return { success: false, message: currentSettings.status === 'ended'
+        ? 'Pertandingan telah berakhir. Klaim wilayah tidak lagi dapat dilakukan.'
+        : 'Pertandingan belum aktif. Silakan mulai permainan terlebih dahulu.' };
     }
 
     if (currentDice.isRolling || isRollingRef.current) {
@@ -2102,6 +2177,14 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const latestSettings = getLocalState<GameSettings>('pt_settings', settingsRef.current) || settingsRef.current;
       const latestLogs = logsRef.current;
 
+      if (isMatchTimeExpired(latestSettings)) {
+        if (latestSettings.status === 'active') expireGameTime();
+        return { success: false, message: 'Waktu permainan telah habis. Kartu Crisis tidak lagi dapat digunakan.' };
+      }
+      if (latestSettings.status !== 'active') {
+        return { success: false, message: 'Pertandingan tidak aktif atau telah berakhir. Kartu Crisis tidak dapat digunakan.' };
+      }
+
       const crisis = latestCrisisCards.find(c => c.id === crisisId);
       if (!crisis) return { success: false, message: 'Crisis card not found.' };
       const player = latestPlayers.find(p => p.id === playerId);
@@ -2235,6 +2318,14 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const latestSettings = getLocalState<GameSettings>('pt_settings', settingsRef.current) || settingsRef.current;
     const latestLogs = logsRef.current;
 
+    if (isMatchTimeExpired(latestSettings)) {
+      if (latestSettings.status === 'active') expireGameTime();
+      return { success: false, message: 'Waktu permainan telah habis. Kartu Mission tidak lagi dapat diaktifkan.' };
+    }
+    if (latestSettings.status !== 'active') {
+      return { success: false, message: 'Pertandingan tidak aktif atau telah berakhir. Kartu Mission tidak dapat diaktifkan.' };
+    }
+
     const mission = latestMissionCards.find(m => m.id === missionId);
     if (!mission) return { success: false, message: 'Mission card not found.' };
     const player = latestPlayers.find(p => p.id === playerId);
@@ -2349,6 +2440,14 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const latestEconomy = getLocalState<EconomyConfig>('pt_economy', economyConfigRef.current) || economyConfigRef.current;
     const latestLogs = logsRef.current;
 
+    if (isMatchTimeExpired(latestSettings)) {
+      if (latestSettings.status === 'active') expireGameTime();
+      return { success: false, message: 'Waktu permainan telah habis. Kartu Mission tidak lagi dapat diselesaikan.' };
+    }
+    if (latestSettings.status !== 'active') {
+      return { success: false, message: 'Pertandingan tidak aktif atau telah berakhir. Kartu Mission tidak dapat diselesaikan.' };
+    }
+
     const mission = latestMissionCards.find(m => m.id === missionId);
     if (!mission) return { success: false, message: 'Mission not found.' };
     const player = latestPlayers.find(p => p.id === playerId);
@@ -2459,6 +2558,14 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const latestOpportunityCards = getLocalState<OpportunityCard[]>('pt_opp_cards', opportunityCardsRef.current) || opportunityCardsRef.current;
     const latestSettings = getLocalState<GameSettings>('pt_settings', settingsRef.current) || settingsRef.current;
     const latestLogs = logsRef.current;
+
+    if (isMatchTimeExpired(latestSettings)) {
+      if (latestSettings.status === 'active') expireGameTime();
+      return { success: false, message: 'Waktu permainan telah habis. Kartu Opportunity tidak lagi dapat digunakan.' };
+    }
+    if (latestSettings.status !== 'active') {
+      return { success: false, message: 'Pertandingan tidak aktif atau telah berakhir. Kartu Opportunity tidak dapat digunakan.' };
+    }
 
     const opp = latestOpportunityCards.find(o => o.id === opportunityId);
     if (!opp) return { success: false, message: 'Kartu Opportunity tidak ditemukan.' };
@@ -2838,8 +2945,14 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const currentDice = getLocalState<DiceState>('pt_dice', diceStateRef.current) || diceStateRef.current;
     const currentDeviceId = devicePlayerIdRef.current;
 
+    if (isMatchTimeExpired(currentSettings)) {
+      if (currentSettings.status === 'active') expireGameTime();
+      throw new Error('Waktu permainan telah habis. Tidak dapat melempar dadu lagi.');
+    }
     if (currentSettings.status !== 'active') {
-      throw new Error('Pertandingan belum aktif. Silakan mulai game terlebih dahulu.');
+      throw new Error(currentSettings.status === 'ended'
+        ? 'Pertandingan telah berakhir. Tidak dapat melempar dadu lagi.'
+        : 'Pertandingan belum aktif. Silakan mulai game terlebih dahulu.');
     }
 
     if (isRollingRef.current || currentDice.isRolling) {
@@ -3003,6 +3116,10 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const currentDice = getLocalState<DiceState>('pt_dice', diceStateRef.current) || diceStateRef.current;
     const currentDeviceId = devicePlayerIdRef.current;
 
+    if (isMatchEndedOrExpired(currentSettings)) {
+      if (currentSettings.status === 'active') expireGameTime();
+      return;
+    }
     if (currentSettings.status !== 'active') return;
     if (currentPlayers.length === 0) return;
     // Do not allow turn switch while dice animation is running.
@@ -3084,8 +3201,13 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const currentDice = getLocalState<DiceState>('pt_dice', diceStateRef.current) || diceStateRef.current;
     const currentDeviceId = devicePlayerIdRef.current;
 
-    // Prevent switching turn mid-roll. Existing claims are preserved and do
-    // not block manual turn control.
+    // Prevent switching turn after match end or mid-roll. Existing claims are
+    // preserved and do not block manual turn control during an active match.
+    if (isMatchEndedOrExpired(currentSettings)) {
+      if (currentSettings.status === 'active') expireGameTime();
+      return;
+    }
+    if (currentSettings.status !== 'active') return;
     if (isRollingRef.current || currentDice.isRolling) return;
 
     const currentActiveId = currentSettings.activePlayerId || currentPlayers[0]?.id;

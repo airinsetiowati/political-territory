@@ -4,17 +4,61 @@ import { Player, PlayerColor } from '../types/game';
  * Fixed match configuration.
  *
  * Starting GB and the economic cycle are fixed for every session.
- * Match duration is selectable in Game Setup: Fast = 45 minutes, Slow = 60 minutes.
+ * Match duration is selectable in Game Setup:
+ * - Fast Mode: 30 minutes
+ * - Normal Mode: 45 minutes
+ * - Long Mode: 60 minutes
  */
 export const MIN_PLAYERS = 2;
 export const MAX_PLAYERS = 4;
 export const STARTING_GB = 25;
 export const ECONOMIC_INTERVAL_SECONDS = 180; // 3 minutes
-export const DEFAULT_GAME_DURATION_MINUTES = 60;
-export const FAST_GAME_DURATION_MINUTES = 45;
-export const SLOW_GAME_DURATION_MINUTES = 60;
-export const GAME_DURATION_OPTIONS = [FAST_GAME_DURATION_MINUTES, SLOW_GAME_DURATION_MINUTES] as const;
+export const FAST_GAME_DURATION_MINUTES = 30;
+export const NORMAL_GAME_DURATION_MINUTES = 45;
+export const LONG_GAME_DURATION_MINUTES = 60;
+export const DEFAULT_GAME_DURATION_MINUTES = NORMAL_GAME_DURATION_MINUTES;
+export const GAME_DURATION_OPTIONS = [
+  FAST_GAME_DURATION_MINUTES,
+  NORMAL_GAME_DURATION_MINUTES,
+  LONG_GAME_DURATION_MINUTES,
+] as const;
 export type GameDurationMinutes = typeof GAME_DURATION_OPTIONS[number];
+
+export interface GameDurationModeInfo {
+  minutes: GameDurationMinutes;
+  name: string;
+  label: string;
+  shortLabel: string;
+  badge: string;
+  subtitle: string;
+}
+
+export const GAME_DURATION_MODES: readonly GameDurationModeInfo[] = [
+  {
+    minutes: FAST_GAME_DURATION_MINUTES,
+    name: 'Fast Mode',
+    label: 'Fast Mode — 30 Minutes',
+    shortLabel: 'Fast 30:00',
+    badge: '30:00',
+    subtitle: 'Mode cepat dan kompetitif',
+  },
+  {
+    minutes: NORMAL_GAME_DURATION_MINUTES,
+    name: 'Normal Mode',
+    label: 'Normal Mode — 45 Minutes',
+    shortLabel: 'Normal 45:00',
+    badge: '45:00',
+    subtitle: 'Mode seimbang dan taktis',
+  },
+  {
+    minutes: LONG_GAME_DURATION_MINUTES,
+    name: 'Long Mode',
+    label: 'Long Mode — 60 Minutes',
+    shortLabel: 'Long 60:00',
+    badge: '60:00',
+    subtitle: 'Mode lebih panjang dan strategis',
+  },
+] as const;
 
 export const GAME_DURATION_MINUTES = DEFAULT_GAME_DURATION_MINUTES; // default/compat
 export const GAME_DURATION_SECONDS = GAME_DURATION_MINUTES * 60;
@@ -22,11 +66,19 @@ export const GAME_DURATION_SECONDS = GAME_DURATION_MINUTES * 60;
 export const PLAYER_COLORS: PlayerColor[] = ['red', 'blue', 'green', 'yellow'];
 
 export function clampGameDurationMinutes(minutes: number): GameDurationMinutes {
-  return minutes === FAST_GAME_DURATION_MINUTES ? FAST_GAME_DURATION_MINUTES : SLOW_GAME_DURATION_MINUTES;
+  if (minutes === FAST_GAME_DURATION_MINUTES) return FAST_GAME_DURATION_MINUTES;
+  if (minutes === NORMAL_GAME_DURATION_MINUTES) return NORMAL_GAME_DURATION_MINUTES;
+  if (minutes === LONG_GAME_DURATION_MINUTES) return LONG_GAME_DURATION_MINUTES;
+  return DEFAULT_GAME_DURATION_MINUTES;
 }
 
 export function getGameDurationSeconds(minutes: number): number {
   return clampGameDurationMinutes(minutes) * 60;
+}
+
+export function getGameDurationModeInfo(minutes: number): GameDurationModeInfo {
+  const clamped = clampGameDurationMinutes(minutes);
+  return GAME_DURATION_MODES.find(mode => mode.minutes === clamped) || GAME_DURATION_MODES[1];
 }
 
 export function clampPlayerCount(count: number): number {

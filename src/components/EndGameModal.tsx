@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { 
   Trophy, 
   X, 
@@ -6,10 +6,10 @@ import {
   Eye,
   AlertTriangle,
   ShieldAlert,
-  ArrowRight,
   Clock
 } from 'lucide-react';
 import { useGame } from '../context/GameContext';
+import { getGameDurationModeInfo } from '../data/gameConfig';
 
 export const EndGameModal: React.FC = () => {
   const { 
@@ -17,7 +17,8 @@ export const EndGameModal: React.FC = () => {
     closeModal, 
     players, 
     territories, 
-    economyConfig, 
+    economyConfig,
+    settings,
     resetGame 
   } = useGame();
 
@@ -32,36 +33,43 @@ export const EndGameModal: React.FC = () => {
     }
   }, [activeModal]);
 
+  const { playerScores, highestScore, winners, isTie } = useMemo(() => {
+    const scores = players.map(player => {
+      const ownedTerrs = territories.filter(t => t.ownerId === player.id);
+      const territoryVP = ownedTerrs.reduce((sum, t) => {
+        const cfg = economyConfig[t.category];
+        const bonusVP = (t.activeBonuses || []).reduce((bSum, b) => bSum + (b.pointBonus || 0), 0);
+        return sum + (cfg ? cfg.basePoints : t.basePoints) + bonusVP;
+      }, 0);
+
+      const bonusCardVP = player.victoryPoints; // contains mission, opportunity, crisis VP changes
+      const totalVP = territoryVP + bonusCardVP;
+
+      return {
+        player,
+        territoryCount: ownedTerrs.length,
+        territoryVP,
+        bonusCardVP,
+        totalVP,
+        budget: player.budget,
+      };
+    });
+
+    scores.sort((a, b) => b.totalVP - a.totalVP);
+    const maxScore = scores[0]?.totalVP ?? 0;
+    const topPlayers = scores.filter(p => p.totalVP === maxScore);
+    return {
+      playerScores: scores,
+      highestScore: maxScore,
+      winners: topPlayers,
+      isTie: topPlayers.length > 1,
+    };
+  }, [players, territories, economyConfig]);
+
   if (activeModal !== 'END_GAME' && activeModal !== 'GAME_TIME_UP') return null;
 
-  // Calculate scores for all players
-  const playerScores = players.map(player => {
-    const ownedTerrs = territories.filter(t => t.ownerId === player.id);
-    const territoryVP = ownedTerrs.reduce((sum, t) => {
-      const cfg = economyConfig[t.category];
-      const bonusVP = (t.activeBonuses || []).reduce((bSum, b) => bSum + (b.pointBonus || 0), 0);
-      return sum + (cfg ? cfg.basePoints : t.basePoints) + bonusVP;
-    }, 0);
-
-    const bonusCardVP = player.victoryPoints; // contains mission, opportunity, crisis VP changes
-    const totalVP = territoryVP + bonusCardVP;
-
-    return {
-      player,
-      territoryCount: ownedTerrs.length,
-      territoryVP,
-      bonusCardVP,
-      totalVP,
-      budget: player.budget,
-    };
-  });
-
-  // Sort descending by totalVP
-  playerScores.sort((a, b) => b.totalVP - a.totalVP);
-
-  const highestScore = playerScores[0]?.totalVP ?? 0;
-  const winners = playerScores.filter(p => p.totalVP === highestScore);
-  const isTie = winners.length > 1;
+  const modeInfo = getGameDurationModeInfo(settings.gameDurationMinutes);
+  const tiedNames = winners.map(w => w.player.name).join(' & ');
 
   const handleConfirmEndGame = () => {
     resetGame();
@@ -154,28 +162,34 @@ export const EndGameModal: React.FC = () => {
               {isTimeUp ? <Clock className="w-8 h-8 stroke-[2.5]" /> : <Trophy className="w-8 h-8 stroke-[2.5]" />}
             </div>
 
-            <span className={`text-[10px] font-bold uppercase tracking-widest px-3 py-1 rounded-full inline-block border ${
-              isTimeUp
-                ? 'text-red-700 bg-red-50 border-red-200'
-                : 'text-amber-700 bg-amber-50 border-amber-200/60'
-            }`}>
-              {isTimeUp ? 'Match Timer Habis — Pertandingan Selesai' : 'Peringkat Akhir Pertandingan'}
-            </span>
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              <span className={`text-[10px] font-bold uppercase tracking-widest px-3 py-1 rounded-full inline-block border ${
+                isTimeUp
+                  ? 'text-red-700 bg-red-50 border-red-200'
+                  : 'text-amber-700 bg-amber-50 border-amber-200/60'
+              }`}>
+                {isTimeUp ? 'Match Timer Habis — Pertandingan Selesai' : 'Peringkat Akhir Pertandingan'}
+              </span>
+              <span className="text-[10px] font-extrabold uppercase tracking-wider px-3 py-1 rounded-full inline-block bg-[#F8F5EC] border border-[#EAE9E3] text-[#253451]">
+                {modeInfo.label}
+              </span>
+            </div>
             <h2 className="text-2xl font-display font-black text-[#253451] tracking-tight mt-1.5 uppercase">
               {isTie ? 'Diplomatic Stalemate (TIE)' : `🏆 ${winners[0]?.player.name} Keluar Sebagai Pemenang!`}
             </h2>
             <p className="text-xs text-[#253451]/70 max-w-md mx-auto mt-1 leading-relaxed">
               {isTimeUp
-                ? `Waktu pertandingan telah mencapai 00:00. ${isTie
-                    ? `Beberapa pemain meraih total poin tertinggi yang sama sebesar ${highestScore} VP!`
+                ? `Waktu pertandingan telah mencapai 00:00 (${modeInfo.label}). ${isTie
+                    ? `Seri antara ${tiedNames} dengan total poin tertinggi sebesar ${highestScore} VP!`
                     : `${winners[0]?.player.name} memenangkan pertandingan dengan total ${highestScore} Victory Points!`} Seluruh data sesi tetap tersimpan dan tidak dihapus otomatis.`
                 : isTie
-                  ? `Beberapa pemain meraih total poin tertinggi yang sama sebesar ${highestScore} VP!`
+                  ? `Seri antara ${tiedNames} dengan total poin tertinggi sebesar ${highestScore} VP!`
                   : `Melalui tata kelola wilayah dan strategi kebijakan yang unggul, ${winners[0]?.player.name} memenangkan pertandingan dengan total ${highestScore} Victory Points!`}
             </p>
 
             {/* Leaderboard Standings Table */}
-            <div className="mt-5 mb-6 bg-white rounded-2xl border border-[#EAE9E3] overflow-hidden shadow-xs">
+            <div className="mt-5 mb-6 bg-white rounded-2xl border border-[#EAE9E3] overflow-x-auto shadow-xs">
+              <div className="min-w-[440px]">
               <div className="grid grid-cols-12 gap-2 px-4 py-2.5 bg-[#F8F5EC] border-b border-[#EAE9E3] text-[10px] font-extrabold uppercase tracking-wider text-[#253451]/60 text-left">
                 <div className="col-span-1 text-center">Rank</div>
                 <div className="col-span-4">Pemain</div>
@@ -237,6 +251,7 @@ export const EndGameModal: React.FC = () => {
                     </div>
                   );
                 })}
+              </div>
               </div>
             </div>
 
