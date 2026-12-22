@@ -309,7 +309,7 @@ export const TerritoryMapPage: React.FC = () => {
                     isEditing={isEditing}
                     isEditMode={isEditMode}
                     showLabel={showLabels}
-                    markerWidthPercent={4.6}
+                    markerWidthPercent={4.9}
                     intervalLabel={intervalLabel}
                     effectiveIncome={getTerritoryBaseIncome(t, economyConfig)}
                     effectivePoints={getTerritoryBasePoints(t, economyConfig)}

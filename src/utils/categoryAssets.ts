@@ -9,7 +9,7 @@ import agricultureImg from '../../map/Agriculture.jpeg';
 import waterImg from '../../map/Water.jpeg';
 import tourismImg from '../../map/Tourism.jpeg';
 import forestImg from '../../map/Forest.jpeg';
-import originalBoardMapImg from '../../map/web.jpeg';
+import originalBoardMapImg from '../../map/up besar web.png';
 
 export const ORIGINAL_BOARD_MAP = originalBoardMapImg;
 

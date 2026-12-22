@@ -232,7 +232,7 @@ export const MapBoardSection: React.FC = () => {
                     owner={owner}
                     isHovered={hoveredTerritoryId === t.id}
                     showLabel={showLabels}
-                    markerWidthPercent={4.6}
+                    markerWidthPercent={4.9}
                     onClick={(e) => {
                       e.stopPropagation();
                       openModal('TERRITORY_DETAIL', {

@@ -23,11 +23,13 @@ function gameAssetsPlugin(): Plugin {
         
         if (subPath === 'logo' || subPath === 'logo.png') {
           filePath = path.resolve('logo game/logo.png');
-        } else if (subPath === 'map' || subPath === 'web.jpeg' || subPath === 'map/web.jpeg' || subPath === 'web.png' || subPath === 'map/web.png') {
-          filePath = fs.existsSync(path.resolve('map/web.jpeg')) 
-            ? path.resolve('map/web.jpeg') 
+        } else if (subPath === 'map' || subPath === 'web.jpeg' || subPath === 'map/web.jpeg' || subPath === 'web.png' || subPath === 'map/web.png' || subPath === 'up besar web.png' || subPath === 'map/up besar web.png') {
+          filePath = fs.existsSync(path.resolve('map/up besar web.png'))
+            ? path.resolve('map/up besar web.png')
             : fs.existsSync(path.resolve('map/web.png'))
             ? path.resolve('map/web.png')
+            : fs.existsSync(path.resolve('map/web.jpeg'))
+            ? path.resolve('map/web.jpeg')
             : path.resolve('web.jpeg');
         } else if (subPath === 'budget') {
           filePath = path.resolve('GOVERNMENT BUDGET.jpeg');

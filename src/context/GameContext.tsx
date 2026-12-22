@@ -59,6 +59,7 @@ import {
 } from '../utils/incomeFormat';
 import { evaluateMissionCondition } from '../utils/missionRules';
 import { getCurrentTurnPendingClaim, resolveClaimForAction, rollDieValue } from '../utils/dice';
+import { determineGameResult } from '../utils/winnerCalculation';
 
 interface GameContextType {
   // State
@@ -737,28 +738,17 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const latestEconomy = getLocalState<EconomyConfig>('pt_economy', economyConfigRef.current) || economyConfigRef.current;
       const latestLogs = getLocalState<GameLog[]>('pt_logs', logsRef.current) || logsRef.current;
 
-      // Single final score calculation when match time reaches 00:00
-      const finalStandings = latestPlayers
-        .map(player => {
-          const ownedTerrs = latestTerritories.filter(t => t.ownerId === player.id);
-          const territoryVP = ownedTerrs.reduce((sum, t) => {
-            const catConfig = latestEconomy[t.category];
-            const bonusVP = (t.activeBonuses || []).reduce((bSum, b) => bSum + (b.pointBonus || 0), 0);
-            return sum + (catConfig ? catConfig.basePoints : t.basePoints) + bonusVP;
-          }, 0);
-          return {
-            playerName: player.name,
-            totalVP: player.victoryPoints + territoryVP,
-          };
-        })
-        .sort((a, b) => b.totalVP - a.totalVP);
-
-      const topScore = finalStandings[0]?.totalVP ?? 0;
-      const topPlayers = finalStandings.filter(p => p.totalVP === topScore);
-      const standingsText = finalStandings.map(p => `${p.playerName}: ${p.totalVP} VP`).join(' | ');
-      const winnerText = topPlayers.length > 1
-        ? `Seri (${topPlayers.map(p => p.playerName).join(', ')} — ${topScore} VP)`
-        : `${topPlayers[0]?.playerName ?? '-'} (${topScore} VP)`;
+      // Single final score and tie-breaker calculation when match time reaches 00:00
+      const gameResult = determineGameResult(latestPlayers, latestTerritories, latestEconomy);
+      const standingsText = gameResult.standings
+        .map(s => `${s.player.name}: ${s.totalVP} VP (${s.territoryCount} wilayah)`)
+        .join(' | ');
+      const winnerText =
+        gameResult.condition === 'draw'
+          ? `Seri (${gameResult.winners.map(w => w.player.name).join(', ')} — ${gameResult.highestScore} VP, ${gameResult.winningTerritoryCount} wilayah)`
+          : gameResult.condition === 'territory_tiebreaker'
+            ? `${gameResult.winners[0]?.player.name ?? '-'} (${gameResult.highestScore} VP, Tie-Breaker ${gameResult.winningTerritoryCount} wilayah)`
+            : `${gameResult.winners[0]?.player.name ?? '-'} (${gameResult.highestScore} VP, ${gameResult.winningTerritoryCount} wilayah)`;
       const modeInfo = getGameDurationModeInfo(current.gameDurationMinutes);
 
       const endedSettings: GameSettings = {
@@ -776,7 +766,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
         timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
         round: current.currentRound,
         type: 'game_control',
-        description: `Waktu permainan habis (${modeInfo.label}). Pemenang: ${winnerText}. Skor akhir: ${standingsText}.`,
+        description: `Waktu permainan habis (${modeInfo.label}). ${gameResult.condition === 'draw' ? 'Hasil' : 'Pemenang'}: ${winnerText}. Skor akhir: ${standingsText}.`,
       };
 
       const updatedLogs = [timeUpLog, ...latestLogs];
