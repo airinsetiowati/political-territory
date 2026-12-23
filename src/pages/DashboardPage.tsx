@@ -263,9 +263,6 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
             const activeMissions = (player.activeMissions || []).filter(m => m.status === 'active');
             const activeOpps = player.activeOpportunities || [];
 
-            // Sector category counts for badge indicators
-            const sectorIcons = Array.from(new Set(ownedTerrs.map(t => t.category)));
-
             const borderTheme = 
               player.color === 'red' ? 'border-red-200 hover:border-red-400 bg-gradient-to-b from-white to-red-50/30' :
               player.color === 'blue' ? 'border-blue-200 hover:border-blue-400 bg-gradient-to-b from-white to-blue-50/30' :
@@ -340,12 +337,20 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
                     </span>
                   </div>
 
-                  {/* Sector Category Mini Chips */}
-                  {sectorIcons.length > 0 && (
+                  {/* Claimed Territory Logo Mini Chips (one icon per claimed territory) */}
+                  {ownedTerrs.length > 0 && (
                     <div className="flex items-center gap-1.5 flex-wrap pt-0.5">
-                      {sectorIcons.map(cat => (
-                        <div key={cat} className="bg-white p-0.5 rounded-full border border-[#EAE9E3] shadow-xs flex items-center justify-center" title={cat}>
-                          <CategoryLogo category={cat} size="xs" />
+                      {ownedTerrs.map(territory => (
+                        <div
+                          key={territory.id}
+                          className="bg-white p-0.5 rounded-full border border-[#EAE9E3] shadow-xs flex items-center justify-center"
+                          title={`${territory.name} (${territory.code}) • ${territory.category}`}
+                        >
+                          <CategoryLogo
+                            category={territory.category}
+                            size="xs"
+                            title={`${territory.name} (${territory.code}) • ${territory.category}`}
+                          />
                         </div>
                       ))}
                     </div>

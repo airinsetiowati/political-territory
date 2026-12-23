@@ -8,7 +8,7 @@ import {
 import { useGame } from '../context/GameContext';
 import { CategoryLogo } from './CategoryLogo';
 import { PlayerLogo } from './PlayerLogo';
-import { TerritoryCategory } from '../types/game';
+import { CATEGORY_NAMES } from '../utils/categoryAssets';
 import { formatEconomicInterval, formatEconomicIntervalCompact } from '../utils/incomeFormat';
 
 export const PlayerOverviewSection: React.FC = () => {
@@ -64,7 +64,6 @@ export const PlayerOverviewSection: React.FC = () => {
           const income = calculatePlayerIncome(p);
           const vpBreakdown = calculatePlayerVictoryPoints(p);
           const isActive = p.id === activePlayer?.id;
-          const uniqueCats = Array.from(new Set(owned.map(t => t.category))) as TerritoryCategory[];
 
           return (
             <div
@@ -134,15 +133,20 @@ export const PlayerOverviewSection: React.FC = () => {
                 </div>
               </div>
 
-              {/* Owned Category Logos mini chips */}
+              {/* Owned Claimed Territory Logos (one icon per claimed territory) */}
               <div className="flex items-center justify-between gap-1 text-[10px] border-t border-[#EAE9E3] pt-1.5">
                 <span className="text-[#253451]/60 font-bold shrink-0">Sektor:</span>
                 <div className="flex items-center gap-0.5 justify-end flex-wrap">
-                  {uniqueCats.length === 0 ? (
+                  {owned.length === 0 ? (
                     <span className="text-[#253451]/40 italic">Belum ada</span>
                   ) : (
-                    uniqueCats.map(cat => (
-                      <CategoryLogo key={cat} category={cat} size="xs" />
+                    owned.map(territory => (
+                      <CategoryLogo
+                        key={territory.id}
+                        category={territory.category}
+                        size="xs"
+                        title={`${territory.name} (${territory.code}) • ${CATEGORY_NAMES[territory.category]}`}
+                      />
                     ))
                   )}
                 </div>

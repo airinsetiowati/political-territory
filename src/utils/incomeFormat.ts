@@ -136,9 +136,11 @@ function isBonusStillActive(bonus: {
 export function computePlayerIncome(
   player: Player,
   territories: Territory[],
-  economyConfig: EconomyConfig
+  economyConfig: EconomyConfig,
+  cycleTimestamp?: number
 ): PlayerIncomeBreakdown {
-  const ownedTerrs = territories.filter(t => t.ownerId === player.id);
+  const ownedTerrs = territories.filter(t => t.ownerId === player.id &&
+    (cycleTimestamp === undefined || t.claimedAtTimestamp === undefined || t.claimedAtTimestamp <= cycleTimestamp));
   const seenOpportunityKeys = new Set<string>();
 
   const territoryIncomeLines: TerritoryIncomeLine[] = ownedTerrs.map(t => ({

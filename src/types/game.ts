@@ -35,6 +35,7 @@ export interface Territory {
   ownerId: string | null;
   claimedAtRound: number | null;
   claimedAtTime?: string;
+  claimedAtTimestamp?: number;
   customImage?: string;
   activeBonuses: TerritoryBonus[];
 }
@@ -274,6 +275,10 @@ export interface GameSettings {
   gameTimerRunning: boolean;
   gameTimerEndsAt?: number | null; // absolute epoch ms, shared by all clients
   gameTimerExpired?: boolean;
+  economicStartedAt?: number;
+  economicLastProcessedAt?: number;
+  economicNextAt?: number;
+  economicCyclesProcessed?: number;
   availableDecks?: {
     policy: boolean;
     crisis: boolean;

@@ -864,6 +864,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (settings.status !== 'active' || !settings.isTimerRunning || settings.gameTimerExpired) return;
 
     const interval = setInterval(() => {
+      const now = Date.now();
       setSettingsState(prev => {
         if (
           prev.status !== 'active' ||
@@ -874,31 +875,25 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
           return prev;
         }
 
-        if (prev.timerRemainingSeconds <= 1) {
+        const nextAt = prev.economicNextAt ?? (prev.economicStartedAt ? prev.economicStartedAt + ECONOMIC_INTERVAL_SECONDS * 1000 : null);
+        if (nextAt !== null && now >= nextAt) {
           // Trigger economic distribution safely once per round expiry.
           // The expected round prevents a stale tick (or another tab) from
           // paying the next cycle twice.
           if (!isDistributingRef.current && economicTimeoutRef.current === null) {
             isDistributingRef.current = true;
-            const expiringRound = prev.currentRound;
             economicTimeoutRef.current = window.setTimeout(() => {
               economicTimeoutRef.current = null;
               try {
-                triggerRef.current?.(expiringRound);
+              triggerRef.current?.();
               } finally {
                 isDistributingRef.current = false;
               }
             }, 50);
           }
-          return {
-            ...prev,
-            timerRemainingSeconds: ECONOMIC_INTERVAL_SECONDS
-          };
+          return { ...prev, timerRemainingSeconds: Math.max(0, Math.ceil(((nextAt ?? now) - now) / 1000)) };
         }
-        return {
-          ...prev,
-          timerRemainingSeconds: prev.timerRemainingSeconds - 1
-        };
+        return { ...prev, timerRemainingSeconds: nextAt ? Math.max(0, Math.ceil((nextAt - now) / 1000)) : prev.timerRemainingSeconds };
       });
     }, 1000);
 
@@ -913,7 +908,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, [settings.status, settings.isTimerRunning, settings.gameTimerExpired]);
 
   // Economic Round Distribution (Single Centralized Income Processing)
-  const performEconomicRound = () => {
+  const performEconomicRound = (cycleTimestamp?: number) => {
     // Read the latest synced state so newly claimed territories and interval
     // settings are always reflected accurately across all 2-4 players.
     const currentPlayers = getLocalState<Player[]>('pt_players', playersRef.current) || playersRef.current;
@@ -942,7 +937,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
     // Calculate every payout from the current snapshot once, outside of React
     // state updaters. Strictly matches each territory's ownerId to player.id.
     const payouts = currentPlayers.map(player => {
-      const income = computePlayerIncome(player, currentTerritories, currentEconomy);
+      const income = computePlayerIncome(player, currentTerritories, currentEconomy, cycleTimestamp);
       const distribution: IncomeDistributionSummary['distributions'][number] = {
         playerId: player.id,
         playerName: player.name,
@@ -1026,6 +1021,9 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
       ...currentSettings,
       currentRound: nextRound,
       timerRemainingSeconds: intervalSeconds,
+      economicLastProcessedAt: cycleTimestamp ?? Date.now(),
+      economicNextAt: (cycleTimestamp ?? Date.now()) + intervalSeconds * 1000,
+      economicCyclesProcessed: (currentSettings.economicCyclesProcessed ?? Math.max(0, currentRound - 1)) + 1,
     };
 
     // Commit refs, React state, localStorage, and multi-tab sync atomically
@@ -1072,26 +1070,35 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (validExpectedRound !== undefined && currentSettings.currentRound !== validExpectedRound) return;
     if (currentSettings.gameTimerEndsAt && Date.now() >= currentSettings.gameTimerEndsAt) return;
 
-    const cycleKey = `${currentSettings.gameTimerEndsAt ?? 'manual'}:${currentSettings.currentRound}`;
-    const lockKey = 'pt_economic_cycle_lock';
-
-    try {
-      if (window.localStorage.getItem(lockKey) === cycleKey) return;
-      window.localStorage.setItem(lockKey, cycleKey);
-    } catch {
-      // Local storage may be unavailable; the in-memory guards still apply.
-    }
-
     isEconomicRoundInProgressRef.current = true;
     try {
-      performEconomicRound();
+      let latest = getLocalState<GameSettings>('pt_settings', settingsRef.current) || settingsRef.current;
+      const intervalMs = ECONOMIC_INTERVAL_SECONDS * 1000;
+      let dueAt = latest.economicNextAt ?? (latest.economicStartedAt ? latest.economicStartedAt + intervalMs : null);
+      // Upgrade active saves from before timestamp scheduling using their absolute match start.
+      if (dueAt === null && latest.gameTimerEndsAt) {
+        const startAt = latest.gameTimerEndsAt - latest.gameDurationMinutes * 60_000;
+        dueAt = startAt + Math.max(1, latest.currentRound) * intervalMs;
+        latest = { ...latest, economicStartedAt: startAt, economicLastProcessedAt: dueAt - intervalMs, economicNextAt: dueAt, economicCyclesProcessed: Math.max(0, latest.currentRound - 1) };
+        settingsRef.current = latest;
+        saveLocalState('pt_settings', latest);
+      }
+      while (dueAt !== null && Date.now() >= dueAt && (!latest.gameTimerEndsAt || dueAt <= latest.gameTimerEndsAt)) {
+        const cycleKey = `${latest.gameTimerEndsAt ?? latest.economicStartedAt}:${dueAt}`;
+        const lockKey = `pt_economic_cycle_${cycleKey}`;
+        try {
+          if (window.localStorage.getItem(lockKey) === 'done') break;
+          window.localStorage.setItem(lockKey, 'processing');
+        } catch {}
+        const previousRound = latest.currentRound;
+        performEconomicRound(dueAt);
+        latest = getLocalState<GameSettings>('pt_settings', settingsRef.current) || settingsRef.current;
+        try { window.localStorage.setItem(lockKey, 'done'); } catch {}
+        if (latest.currentRound === previousRound) break;
+        dueAt = latest.economicNextAt ?? null;
+      }
     } catch (error) {
       console.error('Economic round failed', error);
-      try {
-        if (window.localStorage.getItem(lockKey) === cycleKey) {
-          window.localStorage.removeItem(lockKey);
-        }
-      } catch {}
     } finally {
       isEconomicRoundInProgressRef.current = false;
     }
@@ -1208,6 +1215,10 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
       gameTimerRunning: true,
       gameTimerEndsAt: matchStartTime + selectedDurationSeconds * 1000,
       gameTimerExpired: false,
+      economicStartedAt: matchStartTime,
+      economicLastProcessedAt: matchStartTime,
+      economicNextAt: matchStartTime + ECONOMIC_INTERVAL_SECONDS * 1000,
+      economicCyclesProcessed: 0,
     };
     settingsRef.current = nextSettings;
     setSettingsState(nextSettings);
@@ -1777,6 +1788,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
             ownerId: effectivePlayerId,
             claimedAtRound: currentSettings.currentRound,
             claimedAtTime: nowTime,
+            claimedAtTimestamp: Date.now(),
           };
         }
         return t;
@@ -1951,6 +1963,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
           ownerId: null,
           claimedAtRound: null,
           claimedAtTime: undefined,
+          claimedAtTimestamp: undefined,
           activeBonuses: []
         };
       }
@@ -2016,6 +2029,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
           ownerId: newOwnerId,
           claimedAtRound: newOwnerId ? (t.claimedAtRound || currentSettings.currentRound) : null,
           claimedAtTime: newOwnerId ? (t.claimedAtTime || new Date().toLocaleTimeString()) : undefined,
+          claimedAtTimestamp: newOwnerId ? Date.now() : undefined,
         };
       }
       return t;

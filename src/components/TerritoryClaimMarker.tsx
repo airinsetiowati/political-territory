@@ -24,9 +24,10 @@ interface TerritoryClaimMarkerProps {
 
 /**
  * Territory marker strictly centered at (territory.x * 100%, territory.y * 100%)
- * relative to the rendered map image bounds. Uses a concentric ownership ring
- * and a compact centered player pawn seal so ownership is unmistakable without
- * hiding the underlying territory circle.
+ * relative to the rendered map image bounds. Unclaimed territories let the
+ * full-color map icon show through. Claimed territories render a centered
+ * grayscale category logo inside a single player-colored ownership ring, with
+ * the player pawn icon centered geometrically inside the marker.
  */
 export const TerritoryClaimMarker: React.FC<TerritoryClaimMarkerProps> = ({
   territory,
@@ -44,6 +45,12 @@ export const TerritoryClaimMarker: React.FC<TerritoryClaimMarkerProps> = ({
 }) => {
   const ownerTheme = owner ? (PLAYER_COLOR_THEMES[owner.color] || PLAYER_COLOR_THEMES.red) : null;
   const customAvatar = owner?.customLogo || owner?.avatar;
+  // Slightly lower brightness / higher contrast on bright yellow Education logo
+  // so its white symbol stays clearly legible when converted to grayscale.
+  const claimedLogoFilterClass =
+    territory.category === 'education'
+      ? 'grayscale brightness-[0.78] contrast-[1.35]'
+      : 'grayscale brightness-[0.90] contrast-[1.10]';
 
   return (
     <div
@@ -70,45 +77,64 @@ export const TerritoryClaimMarker: React.FC<TerritoryClaimMarkerProps> = ({
       >
         {owner && ownerTheme ? (
           <div
-            className={`w-full h-full relative rounded-full border-[2.5px] transition-all duration-150 ${
+            data-territory-id={territory.id}
+            data-category={territory.category}
+            data-owner-id={owner.id}
+            data-claimed="true"
+            className={`w-full h-full relative rounded-full border-2 flex items-center justify-center transition-all duration-150 ${
               isEditMode ? 'cursor-move' : ''
             }`}
             style={{
               borderColor: ownerTheme.primary,
-              backgroundColor: `${ownerTheme.primary}1A`,
-              boxShadow: `0 0 0 1.5px rgba(255,255,255,0.95), 0 2px 6px rgba(0,0,0,0.3)${
-                isEditMode ? ', 0 0 0 5px rgba(244,206,112,0.55)' : ''
-              }`,
+              boxShadow: isEditMode
+                ? '0 0 0 3px rgba(244,206,112,0.85), 0 2px 6px rgba(0,0,0,0.3)'
+                : '0 2px 6px rgba(0,0,0,0.32)',
             }}
           >
-            {/* Centered compact player pawn seal directly on the territory claim point */}
-            <div
-              className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[44%] h-[44%] rounded-full ring-[1.5px] ring-white shadow-sm flex items-center justify-center overflow-hidden pointer-events-none"
-              style={{ backgroundColor: ownerTheme.primary }}
-            >
-              {customAvatar ? (
-                <img
-                  src={customAvatar}
-                  alt={owner.name}
-                  className="w-full h-full object-cover rounded-full select-none pointer-events-none"
-                  draggable={false}
-                />
-              ) : (
-                <svg
-                  viewBox="0 0 24 24"
-                  className="w-[72%] h-[72%] drop-shadow-2xs select-none pointer-events-none"
-                  fill="white"
-                  aria-hidden="true"
-                >
-                  <circle cx="12" cy="5.5" r="3.2" />
-                  <path d="M8.5 10.5C8.5 9.5 10 9 12 9s3.5.5 3.5 1.5c0 1.8-.8 3.5-1.5 5h-4c-.7-1.5-1.5-3.2-1.5-5z" />
-                  <path d="M6 19.5c0-1.2 1.5-2.2 6-2.2s6 1 6 2.2c0 .8-.8 1.5-1.8 1.5H7.8c-1 0-1.8-.7-1.8-1.5z" />
-                </svg>
-              )}
+            {/* Centered grayscale category logo filling the ownership circle evenly */}
+            <div className="w-full h-full rounded-full overflow-hidden flex items-center justify-center pointer-events-none bg-[#9CA3AF]">
+              <CategoryLogo
+                category={territory.category}
+                size="full"
+                imgClassName={claimedLogoFilterClass}
+              />
+            </div>
+
+            {/* Player icon centered geometrically within the ownership circle */}
+            <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
+              <div
+                data-player-badge={owner.color}
+                data-player-center="true"
+                className="w-[48%] h-[48%] rounded-full flex items-center justify-center overflow-hidden shadow-[0_1px_4px_rgba(0,0,0,0.45)]"
+                style={{ backgroundColor: ownerTheme.primary }}
+              >
+                {customAvatar ? (
+                  <img
+                    src={customAvatar}
+                    alt={owner.name}
+                    className="w-full h-full object-cover object-center rounded-full select-none pointer-events-none"
+                    draggable={false}
+                  />
+                ) : (
+                  <svg
+                    viewBox="2 0 20 23.3"
+                    className="w-[74%] h-[74%] block select-none pointer-events-none"
+                    fill="white"
+                    aria-hidden="true"
+                  >
+                    <circle cx="12" cy="5.5" r="3.2" />
+                    <path d="M8.5 10.5C8.5 9.5 10 9 12 9s3.5.5 3.5 1.5c0 1.8-.8 3.5-1.5 5h-4c-.7-1.5-1.5-3.2-1.5-5z" />
+                    <path d="M6 19.5c0-1.2 1.5-2.2 6-2.2s6 1 6 2.2c0 .8-.8 1.5-1.8 1.5H7.8c-1 0-1.8-.7-1.8-1.5z" />
+                  </svg>
+                )}
+              </div>
             </div>
           </div>
         ) : (
           <div
+            data-territory-id={territory.id}
+            data-category={territory.category}
+            data-claimed="false"
             className={`w-full h-full rounded-full transition-all duration-150 ${
               isEditMode
                 ? 'cursor-move ring-2 ring-[#F4CE70] bg-[#F4CE70]/20'
